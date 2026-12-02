@@ -4,8 +4,8 @@
 
 | Tool | Version | Install |
 |------|---------|---------|
-| Rust | 1.88+ | [rustup.rs](https://rustup.rs) |
-| Node.js | 20.19+, 22.12+, or 24+ | [nodejs.org](https://nodejs.org) |
+| Rust | 1.90+ | [rustup.rs](https://rustup.rs) |
+| Node.js | 22.12+ | [nodejs.org](https://nodejs.org) |
 | Tauri CLI | v2 | `cargo install tauri-cli --version "^2"` |
 
 ### System Dependencies
