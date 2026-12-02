@@ -4,6 +4,12 @@ This document tracks the build → review cycle for each post-MVP sprint. No spr
 
 > Historical note: this file preserves per-sprint implementation history. Some entries mention implementation details that were later replaced during audit remediation. For current architecture, security, privacy, plugin, and handoff state, use `ARCHITECTURE.md`, `THREAT_MODEL.md`, `PRIVACY_MODEL.md`, `PLUGINS.md`, and `MAINTAINER_HANDOFF.md`.
 
+## Sprint closeout
+
+1. Record the sprint outcome, validation results, and remaining work in this log.
+2. Update the [sprint plan](SPRINT_PLAN.md) and any reference docs affected by the sprint.
+3. If this checkout has a local `wiki/`, refresh its current state and affected pages, record what changed in its monthly log, and run `python3 wiki/lint.py`.
+
 ---
 
 ## Sprint 1: Navigation & Structure
