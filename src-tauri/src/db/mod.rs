@@ -1408,11 +1408,7 @@ impl Database {
         table: &str,
     ) -> Result<Vec<std::collections::BTreeMap<String, BackupValue>>, DbError> {
         let mut stmt = self.conn.prepare(&format!("SELECT * FROM {table}"))?;
-        let columns = stmt
-            .column_names()
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        let columns = stmt.column_names().map(str::to_string).collect::<Vec<_>>();
         let rows = stmt.query_map([], |row| {
             let mut output = std::collections::BTreeMap::new();
             for (index, column) in columns.iter().enumerate() {
