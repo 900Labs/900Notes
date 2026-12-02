@@ -28,3 +28,6 @@ src-tauri/assets/fonts
 *.njsproj
 *.sln
 *.sw?
+
+# Local project wiki
+/wiki/
