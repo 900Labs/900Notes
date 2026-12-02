@@ -1,7 +1,7 @@
 name: Release
 
-# Only a tag push can publish a release. Manual dispatch builds downloadable
-# packages and can omit updater signing if the protected key is unavailable.
+# Tagged releases use the protected signing environment. Manual dispatch
+# delegates to the unsigned preview workflow.
 
 on:
   push:
@@ -10,22 +10,30 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Git ref to build from (defaults to the pushed tag or branch)"
+        description: "Git ref to build as an unsigned preview"
         required: false
 
 permissions:
   contents: read
 
 jobs:
+  preview:
+    name: Build unsigned preview
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      ref: ${{ inputs.ref || github.sha }}
+
   preflight:
     name: Validate release source
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.revision.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || inputs.ref || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -34,12 +42,7 @@ jobs:
 
       - name: Validate package and tag versions
         shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            npm run check:version -- --tag "$GITHUB_REF_NAME"
-          else
-            npm run check:version
-          fi
+        run: npm run check:version -- --tag "$GITHUB_REF_NAME"
 
       - name: Pin the validated commit
         id: revision
@@ -87,15 +90,11 @@ jobs:
             echo "::error::macOS updater assets must be built on an ARM64 runner."
             exit 1
           fi
-          overlays=()
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              echo "::error::The release environment needs an updater signing key."
-              exit 1
-            fi
-            overlays+=(--config src-tauri/tauri.unsigned.conf.json)
+            echo "::error::The release environment needs an updater signing key."
+            exit 1
           fi
-          npm run tauri:build -- "${overlays[@]}"
+          npm run tauri:build
 
       - name: Generate DMG checksum
         run: |
@@ -176,11 +175,8 @@ jobs:
             overlays+=(--config src-tauri/tauri.windows-sign.conf.json)
           fi
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              echo "::error::The release environment needs an updater signing key."
-              exit 1
-            fi
-            overlays+=(--config src-tauri/tauri.unsigned.conf.json)
+            echo "::error::The release environment needs an updater signing key."
+            exit 1
           fi
           npm run tauri:build -- "${overlays[@]}"
 
@@ -234,15 +230,11 @@ jobs:
       - name: Linux Tauri bundle
         shell: bash
         run: |
-          overlays=()
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              echo "::error::The release environment needs an updater signing key."
-              exit 1
-            fi
-            overlays+=(--config src-tauri/tauri.unsigned.conf.json)
+            echo "::error::The release environment needs an updater signing key."
+            exit 1
           fi
-          npm run tauri:build -- "${overlays[@]}"
+          npm run tauri:build
 
       - name: Generate package checksums
         run: |
@@ -292,26 +284,38 @@ jobs:
           cd release-assets
           sha256sum --strict -c SHA256SUMS
 
-      - name: Confirm the tag still points to the built commit
+      - name: Upload, verify, and publish the draft
         shell: bash
         env:
           BUILD_SHA: ${{ needs.preflight.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tag_sha=$(git ls-remote --exit-code origin "$GITHUB_REF" "${GITHUB_REF}^{}" |
-            awk -v ref="$GITHUB_REF" '
-              $2 == ref { direct = $1 }
-              $2 == ref "^{}" { peeled = $1 }
-              END { print (peeled == "" ? direct : peeled) }
-            ')
-          if [[ "$tag_sha" != "$BUILD_SHA" ]]; then
-            echo "::error::The release tag no longer points to the validated source commit."
-            exit 1
-          fi
+          verify_tag() {
+            local tag_sha
+            tag_sha=$(git ls-remote --exit-code origin "$GITHUB_REF" "${GITHUB_REF}^{}" |
+              awk -v ref="$GITHUB_REF" '
+                $2 == ref { direct = $1 }
+                $2 == ref "^{}" { peeled = $1 }
+                END { print (peeled == "" ? direct : peeled) }
+              ')
+            if [[ "$tag_sha" != "$BUILD_SHA" ]]; then
+              echo "::error::The release tag no longer points to the validated source commit."
+              exit 1
+            fi
+          }
 
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          files: release-assets/*
-          fail_on_unmatched_files: true
-          generate_release_notes: true
+          verify_tag
+          gh release create "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --generate-notes
+          release_path="repos/$GITHUB_REPOSITORY/releases"
+          draft_id=$(gh api --paginate --slurp "$release_path?per_page=100" |
+            jq -er --arg tag "$GITHUB_REF_NAME" '
+              [.[][] | select(.tag_name == $tag)] |
+              if length == 1 and .[0].draft == true then .[0].id else error("Expected one matching draft release") end
+            ')
+          gh api --paginate --slurp "$release_path/$draft_id/assets?per_page=100" |
+            jq 'add' > uploaded-assets.json
+          node scripts/verify-release-upload.mjs release-assets uploaded-assets.json
+
+          verify_tag
+          gh api --method PATCH "$release_path/$draft_id" -F draft=false --jq .html_url

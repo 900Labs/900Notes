@@ -4,20 +4,12 @@ import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const specs = [
-  { dir: '900notes-macos', key: 'darwin-aarch64', payload: /\.app\.tar\.gz$/i, installers: [/\.dmg$/i] },
-  { dir: '900notes-windows', key: 'windows-x86_64', payload: /-setup\.exe$/i, installers: [/\.msi$/i] },
-  { dir: '900notes-linux', key: 'linux-x86_64', payload: /\.AppImage$/i, installers: [/\.deb$/i, /\.rpm$/i] },
-];
-
-async function walk(dir) {
-  const files = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) files.push(...await walk(full));
-    else if (entry.isFile()) files.push(full);
-  }
-  return files;
+function specsFor(version) {
+  return [
+    { dir: '900notes-macos', key: 'darwin-aarch64', payload: ['macos', '900Notes.app.tar.gz'], installers: [['dmg', `900Notes_${version}_aarch64.dmg`]] },
+    { dir: '900notes-windows', key: 'windows-x86_64', payload: ['nsis', `900Notes_${version}_x64-setup.exe`], installers: [['msi', `900Notes_${version}_x64_en-US.msi`]] },
+    { dir: '900notes-linux', key: 'linux-x86_64', payload: ['appimage', `900Notes_${version}_amd64.AppImage`], installers: [['deb', `900Notes_${version}_amd64.deb`], ['rpm', `900Notes-${version}-1.x86_64.rpm`]] },
+  ];
 }
 
 function safeName(name) {
@@ -31,6 +23,10 @@ async function nonempty(file) {
   if (!stat.isFile() || stat.size === 0) throw new Error(`Not a nonempty regular file: ${file}`);
 }
 
+async function requireDirectory(dir) {
+  if (!(await lstat(dir)).isDirectory()) throw new Error(`Not an artifact directory: ${dir}`);
+}
+
 async function sha256(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
@@ -39,7 +35,8 @@ async function sha256(file) {
 
 async function prepare(root, repo, tag, output) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('Expected owner/repo');
-  if (!/^v[0-9A-Za-z][0-9A-Za-z.+_-]*$/.test(tag)) throw new Error('Expected a safe v-prefixed release tag');
+  if (!/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error('Expected a safe v-prefixed release tag');
+  await requireDirectory(root);
   const staged = new Map();
   const platforms = {};
   function select(file) {
@@ -51,13 +48,15 @@ async function prepare(root, repo, tag, output) {
     staged.set(name, file);
     return name;
   }
-  for (const spec of specs) {
-    const files = await walk(path.join(root, spec.dir));
-    const pick = async pattern => {
-      const matches = files.filter(file => pattern.test(path.basename(file)));
-      if (matches.length !== 1) throw new Error(`Expected exactly one ${pattern} in ${spec.dir}; found ${matches.length}`);
-      await nonempty(matches[0]);
-      return matches[0];
+  for (const spec of specsFor(tag.slice(1))) {
+    const platform = path.join(root, spec.dir);
+    await requireDirectory(platform);
+    const pick = async ([dir, expected]) => {
+      const folder = path.join(platform, dir);
+      await requireDirectory(folder);
+      const file = path.join(folder, expected);
+      await nonempty(file);
+      return file;
     };
     const payload = await pick(spec.payload);
     const sig = `${payload}.sig`;

@@ -10,7 +10,7 @@
     "check:i18n": "node scripts/check-i18n-coverage.mjs",
     "check:capabilities": "node scripts/check-tauri-capabilities.mjs",
     "check:version": "node scripts/check-version-consistency.mjs",
-    "check:release": "node --test scripts/check-version-consistency.node-test.mjs scripts/prepare-release-assets.node-test.mjs",
+    "check:release": "node --test scripts/check-version-consistency.node-test.mjs scripts/prepare-release-assets.node-test.mjs scripts/verify-release-upload.node-test.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
     "tauri": "cargo tauri",
@@ -22,11 +22,11 @@
     "tauri:mobile:build": "cargo tauri build --config src-tauri/tauri.mobile.conf.json"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2",
+    "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-fs": "^2",
     "@tauri-apps/plugin-process": "^2",
-    "@tauri-apps/plugin-updater": "^2",
+    "@tauri-apps/plugin-updater": "~2.14.1",
     "katex": "^0.18.10",
     "mermaid": "^12.4.1",
     "prosemirror-commands": "^1.6.2",

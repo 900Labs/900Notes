@@ -15,7 +15,7 @@ This covers macOS (Developer ID Application certificate + notarization) and Wind
 
 The Release workflow checks the package versions in an unprotected preflight and pins all platform jobs to that commit. For a tag push it also checks tag and package version agreement and verifies the tag still points to the built commit before publishing.
 
-Build and publish jobs use the protected `release` environment. Tagged releases require the Tauri updater signing key. A manual Release dispatch builds downloadable packages and can use the unsigned overlay when the updater key is unavailable.
+Tagged build and publish jobs use the protected `release` environment and require the Tauri updater signing key. Manual dispatch delegates to the unsigned preview workflow, including when a ref is supplied.
 
 ## Required environment secrets
 
@@ -72,10 +72,10 @@ OV certificates can be exported and reused across CI runners. EV certificates th
 
 ## Rehearsing and publishing a release
 
-1. Use Actions > Release Gate to build unsigned preview packages for macOS, Windows, and Linux. Actions > Release also accepts an optional `ref` and builds downloadable artifacts for that revision.
+1. Use Actions > Release Gate or a manual Release dispatch to build unsigned preview packages for macOS, Windows, and Linux. Both accept an optional `ref` and pin the preview to one commit with read-only permissions.
 2. Verify installer and update behavior on the target platforms and coordinate approval with a `release` environment reviewer.
 3. Use a fresh annotated tag matching the version of the reviewed commit and push it after approval.
-4. Verify `latest.json` and the consolidated `SHA256SUMS` attached to the GitHub Release.
+4. The workflow uploads the assets to a draft and checks every uploaded name, size, and SHA-256 digest before publishing. A failed gate leaves the draft unpublished for inspection.
 
 ## Verification
 
@@ -115,7 +115,7 @@ The Tauri updater is wired into the app. It is independent of Apple and Windows 
 3. If the key has a password, also set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The generated key uses an empty password, so this secret can be omitted.
 
 4. The `Release` workflow reads the secret from the `release` environment. With `createUpdaterArtifacts: true`, the updater uses the macOS `.app.tar.gz`, the Windows NSIS `-setup.exe`, and the Linux `.AppImage`, each with an adjacent `.sig`.
-5. Before publishing, the workflow stages those assets along with the DMG, MSI, DEB, and RPM installers. It verifies the staged checksums and generates manifest URLs from the staged names. [GitHub release asset naming](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
+5. Before upload, the workflow selects each package in its expected platform directory and checks versioned filenames against the tag. It verifies the staged checksums and generates URLs from the staged names. [GitHub release asset naming](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
 **To generate a new keypair** (only if the private key is lost or compromised):
 

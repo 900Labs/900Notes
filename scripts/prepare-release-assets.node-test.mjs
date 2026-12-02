@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -11,13 +11,13 @@ import { fileURLToPath } from 'node:url';
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL('./prepare-release-assets.mjs', import.meta.url));
 const assets = {
-  '900notes-macos/macos/bundle/macos/900 Notes.app.tar.gz': 'mac updater',
-  '900notes-macos/macos/bundle/dmg/900 Notes.dmg': 'dmg',
-  '900notes-windows/windows/bundle/nsis/900 Notes_1.2.3_x64-setup.exe': 'exe',
-  '900notes-windows/windows/bundle/msi/900 Notes_1.2.3_x64_en-US.msi': 'msi',
-  '900notes-linux/linux/bundle/appimage/900 Notes_1.2.3_amd64.AppImage': 'appimage',
-  '900notes-linux/linux/bundle/deb/900notes_1.2.3_amd64.deb': 'deb',
-  '900notes-linux/linux/bundle/rpm/900notes-1.2.3.x86_64.rpm': 'rpm',
+  '900notes-macos/macos/900Notes.app.tar.gz': 'mac updater',
+  '900notes-macos/dmg/900Notes_1.2.3_aarch64.dmg': 'dmg',
+  '900notes-windows/nsis/900Notes_1.2.3_x64-setup.exe': 'exe',
+  '900notes-windows/msi/900Notes_1.2.3_x64_en-US.msi': 'msi',
+  '900notes-linux/appimage/900Notes_1.2.3_amd64.AppImage': 'appimage',
+  '900notes-linux/deb/900Notes_1.2.3_amd64.deb': 'deb',
+  '900notes-linux/rpm/900Notes-1.2.3-1.x86_64.rpm': 'rpm',
 };
 const payloads = Object.keys(assets).filter(name => /(?:\.app\.tar\.gz|-setup\.exe|\.AppImage)$/.test(name));
 async function fixture(t) {
@@ -65,7 +65,7 @@ test('rejects missing and empty required installers', async t => {
     const f = await fixture(t);
     const file = path.join(f.artifacts, Object.keys(assets).find(name => name.endsWith('.rpm')));
     if (empty) await writeFile(file, ''); else await rm(file);
-    await failsWithoutOutput(f, /(?:exactly one|nonempty)/);
+    await failsWithoutOutput(f, /(?:ENOENT|nonempty)/);
   }
 });
 
@@ -78,13 +78,43 @@ test('rejects missing, empty, multiline, and invalid signatures', async t => {
   }
 });
 
-test('rejects ambiguous matches and collisions before staging', async t => {
-  const a = await fixture(t);
-  await writeFile(path.join(a.artifacts, '900notes-linux', 'duplicate.AppImage'), 'other');
-  await failsWithoutOutput(a, /exactly one/);
-  const b = await fixture(t);
-  await writeFile(path.join(b.artifacts, '900notes-linux', 'SHA256SUMS.rpm'), 'other');
-  await failsWithoutOutput(b, /exactly one/);
+test('rejects wrong version, architecture, and bundle folder', async t => {
+  const cases = [
+    ['900notes-linux/deb/900Notes_1.2.3_amd64.deb', '900notes-linux/deb/900Notes_1.2.2_amd64.deb'],
+    ['900notes-windows/nsis/900Notes_1.2.3_x64-setup.exe', '900notes-windows/nsis/900Notes_1.2.3_arm64-setup.exe'],
+    ['900notes-macos/dmg/900Notes_1.2.3_aarch64.dmg', '900notes-macos/macos/900Notes_1.2.3_aarch64.dmg'],
+  ];
+  for (const [original, replacement] of cases) {
+    const f = await fixture(t);
+    await mkdir(path.dirname(path.join(f.artifacts, replacement)), { recursive: true });
+    await rename(path.join(f.artifacts, original), path.join(f.artifacts, replacement));
+    await failsWithoutOutput(f, /ENOENT/);
+  }
+});
+
+test('rejects a linked platform bundle directory', async t => {
+  const f = await fixture(t);
+  const appimage = path.join(f.artifacts, '900notes-linux', 'appimage');
+  const relocated = path.join(f.root, 'outside-artifact-tree');
+  await rename(appimage, relocated);
+  await symlink(relocated, appimage, 'junction');
+  await failsWithoutOutput(f, /Not an artifact directory/);
+});
+
+test('accepts prerelease names including unchanged RPM filename', async t => {
+  const f = await fixture(t);
+  const version = '1.2.3-beta.1+build.2';
+  for (const name of Object.keys(assets)) {
+    if (!name.includes('1.2.3')) continue;
+    const from = path.join(f.artifacts, name);
+    const to = path.join(f.artifacts, name.replace('1.2.3', version));
+    await rename(from, to);
+    if (payloads.includes(name)) await rename(`${from}.sig`, `${to}.sig`);
+  }
+  await exec(process.execPath, [script, f.artifacts, 'owner/repo', `v${version}`, f.output]);
+  const latest = JSON.parse(await readFile(path.join(f.output, 'latest.json'), 'utf8'));
+  assert.equal(latest.version, version);
+  assert.ok((await readdir(f.output)).includes('900Notes-1.2.3-beta.1-build.2-1.x86_64.rpm'));
 });
 
 test('refuses to overwrite an existing destination', async t => {

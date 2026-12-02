@@ -17,7 +17,7 @@ npm run tauri:build -- --config src-tauri/tauri.unsigned.conf.json
 
 The same release package lane is available as the manual **Release Gate** GitHub Actions workflow.
 
-Run `npm run check:release` to test tag/version agreement, required updater assets and signatures, and release checksum generation with local fixtures.
+Run `npm run check:release` to test tag/version agreement, platform asset names and signatures, checksum generation, and the draft upload verification gate with local fixtures.
 
 ## Checks
 
