@@ -41,8 +41,8 @@ Compare the output to the checksum in the release notes. If you cannot verify a 
 
 Requirements:
 
-- Node.js 22 or newer
-- Rust 1.88 or newer
+- Node.js 22.12 or newer
+- Rust 1.90 or newer
 - The [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system
 
 ```bash
