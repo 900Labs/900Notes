@@ -9,6 +9,8 @@ npm run check:i18n
 echo "  ✓ i18n coverage passed"
 npm run check:version
 echo "  ✓ version consistency passed"
+npm run check:release
+echo "  ✓ Release preflight tests passed"
 npm run check:capabilities
 echo "  ✓ Tauri capability coverage passed"
 echo ""

@@ -1,10 +1,10 @@
 # Code Signing
 
-Status: Workflow scaffolded in `.github/workflows/release.yml`. Both signing paths are currently dormant - no credentials are configured. The release workflow produces unsigned artifacts identical to the manual release gate, and the `README.md` checksum-verification flow remains the trust mechanism for users.
+The [Release workflow](../.github/workflows/release.yml) prepares Tauri-signed updater assets. macOS builds use ad-hoc signing, and Windows installers use Authenticode when a certificate is present. The [manual Release Gate](../.github/workflows/release-gate.yml) builds unsigned preview packages without updater credentials.
 
 Prerequisites to activate each path:
 
-- macOS requires an Apple Developer Program membership ($99/yr). Notarization has no substitute - ad-hoc signing (`codesign -s -`) does not satisfy Gatekeeper and is not used. Enroll at developer.apple.com, then configure the six `APPLE_*` secrets below.
+- macOS Developer ID signing and notarization require an Apple Developer Program membership and a future workflow change to enable the Apple credential path.
 - Windows requires a code signing certificate (OV is sufficient for CI). Acquire one from a CA, then configure the two `WINDOWS_*` secrets below.
 
 Neither path depends on the other. Activate them independently whenever each credential is available.
@@ -13,18 +13,17 @@ This covers macOS (Developer ID Application certificate + notarization) and Wind
 
 ## How the workflow branches
 
-Each platform job runs in the `release` environment (Settings > Environments > release) and detects whether its credentials are present at runtime. It then takes one of two paths:
+The Release workflow checks the package versions in an unprotected preflight and pins all platform jobs to that commit. For a tag push it also checks tag and package version agreement and verifies the tag still points to the built commit before publishing.
 
-- Credentials present: builds, signs, notarizes (macOS only), and labels the artifact `signed`.
-- Credentials absent: builds unsigned and labels the artifact `unsigned`.
-
-The `release` environment can be gated behind a required reviewer (Environments > release > Required reviewers) so signing keys are only injected after explicit approval. Contributors can run the workflow from a branch without secrets and still get usable unsigned installers for manual testing.
+Tagged build and publish jobs use the protected `release` environment and require the Tauri updater signing key. Manual dispatch delegates to the unsigned preview workflow, including when a ref is supplied.
 
 ## Required environment secrets
 
 Create a `release` environment (Settings > Environments > New environment, name it `release`) and configure these secrets there. Environment secrets are only visible to jobs that declare `environment: release`, which limits the blast radius of each key. Never commit certificate material to the repository. The public release gate scans tracked files for private keys and high-confidence secret strings.
 
-### macOS
+### macOS Developer ID setup
+
+These are the prerequisites for enabling notarization in a future change.
 
 | Secret | Value |
 |--------|-------|
@@ -35,7 +34,7 @@ Create a `release` environment (Settings > Environments > New environment, name 
 | `APPLE_PASSWORD` | App-specific password created at appleid.apple.com (not the account password) |
 | `APPLE_TEAM_ID` | Developer Program team ID |
 
-Tauri imports the `.p12` into a temporary keychain, signs the `.app` and `.dmg`, and submits them to Apple's notary service via `notarytool`. Stapling happens automatically when notarization succeeds.
+With Developer ID signing enabled, Tauri imports the `.p12` into a temporary keychain, signs the `.app` and `.dmg`, and submits them to Apple's notary service via `notarytool`.
 
 ### Windows
 
@@ -71,20 +70,12 @@ certutil -encode codesign.pfx codesign.b64
 
 OV certificates can be exported and reused across CI runners. EV certificates that require a hardware token cannot be used in this workflow without a remote signing service; use an OV certificate for CI.
 
-## Triggering a signed release
+## Rehearsing and publishing a release
 
-1. Confirm the secrets above are set in the `release` environment.
-2. Tag the reviewed commit:
-
-```bash
-git tag -a v1.7.0 -m "900Notes 1.7.0"
-git push origin v1.7.0
-```
-
-3. The `Release` workflow runs once per tag. The `release` environment pauses for reviewer approval if required reviewers are configured. Download the `900notes-macos-signed`, `900notes-windows-signed`, and `900notes-linux-unsigned` artifacts.
-4. Record the published SHA-256 checksums (each artifact bundle includes a `SHA256SUMS` file) in the release notes.
-
-Manual overrides are available via Actions > Release > Run workflow, with an optional `ref` input.
+1. Use Actions > Release Gate or a manual Release dispatch to build unsigned preview packages for macOS, Windows, and Linux. Both accept an optional `ref` and pin the preview to one commit with read-only permissions.
+2. Verify installer and update behavior on the target platforms and coordinate approval with a `release` environment reviewer.
+3. Use a fresh annotated tag matching the version of the reviewed commit and push it after approval.
+4. The workflow uploads the assets to a draft and checks every uploaded name, size, and SHA-256 digest before publishing. A failed gate leaves the draft unpublished for inspection.
 
 ## Verification
 
@@ -123,7 +114,8 @@ The Tauri updater is wired into the app. It is independent of Apple and Windows 
 
 3. If the key has a password, also set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The generated key uses an empty password, so this secret can be omitted.
 
-4. The `Release` workflow reads the secret from the `release` environment. Each platform job builds with `createUpdaterArtifacts: true`, so Tauri emits `.tar.gz`/`.nsis.zip` update bundles and their `.sig` files. The `publish` job then assembles `latest.json` and creates a GitHub Release with all artifacts attached.
+4. The `Release` workflow reads the secret from the `release` environment. With `createUpdaterArtifacts: true`, the updater uses the macOS `.app.tar.gz`, the Windows NSIS `-setup.exe`, and the Linux `.AppImage`, each with an adjacent `.sig`.
+5. Before upload, the workflow selects each package in its expected platform directory and checks versioned filenames against the tag. It verifies the staged checksums and generates URLs from the staged names. [GitHub release asset naming](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
 **To generate a new keypair** (only if the private key is lost or compromised):
 
