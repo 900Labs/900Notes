@@ -10,6 +10,7 @@
     "check:i18n": "node scripts/check-i18n-coverage.mjs",
     "check:capabilities": "node scripts/check-tauri-capabilities.mjs",
     "check:version": "node scripts/check-version-consistency.mjs",
+    "check:release": "node --test scripts/check-version-consistency.node-test.mjs scripts/prepare-release-assets.node-test.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
     "tauri": "cargo tauri",

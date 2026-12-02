@@ -40,7 +40,7 @@ jobs:
         run: npm audit --audit-level=moderate
 
       - name: macOS Tauri bundle
-        run: npm run tauri:build
+        run: npm run tauri:build -- --config src-tauri/tauri.unsigned.conf.json
 
       - name: Generate DMG checksum
         run: shasum -a 256 src-tauri/target/release/bundle/dmg/*.dmg | tee src-tauri/target/release/bundle/dmg/SHA256SUMS
@@ -82,7 +82,7 @@ jobs:
       - run: cargo install tauri-cli --version 2.11.4 --locked
       - run: npm test
       - run: npm run check
-      - run: npm run tauri:build
+      - run: npm run tauri:build -- --config src-tauri/tauri.unsigned.conf.json
 
       - name: Upload unsigned packages
         uses: actions/upload-artifact@v4
