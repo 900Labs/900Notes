@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::services::encryption::EncryptionService;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
@@ -123,13 +125,8 @@ impl WorkspaceService {
         if db_path.exists() {
             std::fs::remove_file(&db_path).map_err(|e| format!("Delete workspace DB: {e}"))?;
         }
-        for suffix in ["enc", "meta"] {
-            let companion = PathBuf::from(format!("{}.{}", db_path.display(), suffix));
-            if companion.exists() {
-                std::fs::remove_file(&companion)
-                    .map_err(|e| format!("Delete workspace encryption file: {e}"))?;
-            }
-        }
+        let encryption = EncryptionService::new(&db_path);
+        encryption.delete_workspace_artifacts()?;
 
         registry.workspaces.retain(|w| w.id != id);
         self.save_registry(&registry)?;
@@ -202,6 +199,30 @@ mod tests {
         let service = WorkspaceService::new(&root);
         assert!(service.switch_workspace("missing").is_err());
         assert_eq!(service.active_workspace().unwrap().id, "default");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deletion_removes_pending_snapshot_and_staged_files() {
+        let root =
+            std::env::temp_dir().join(format!("900notes-workspace-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let service = WorkspaceService::new(&root);
+        let workspace = service.create_workspace("Research").unwrap();
+        let filenames = [
+            ".snapshot",
+            ".snapshot.enc.tmp",
+            ".enc.previous",
+            ".integrity",
+        ]
+        .map(|suffix| root.join(format!("{}{suffix}", workspace.db_path)));
+        for path in &filenames {
+            std::fs::write(path, b"snapshot artifact").unwrap();
+        }
+
+        service.delete_workspace(&workspace.id).unwrap();
+        assert!(filenames.iter().all(|path| !path.exists()));
+        assert_eq!(service.load_registry().unwrap().workspaces.len(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

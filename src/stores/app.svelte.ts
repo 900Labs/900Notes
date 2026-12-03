@@ -660,6 +660,7 @@ export class EncryptionStore {
       this.enabled = true
       this.unlocked = true
     } catch (e) {
+      await this.checkStatus()
       this.error = String(e)
       throw e
     }
@@ -688,6 +689,7 @@ export class EncryptionStore {
       this.enabled = false
       this.unlocked = true
     } catch (e) {
+      await this.checkStatus()
       this.error = String(e)
       throw e
     }

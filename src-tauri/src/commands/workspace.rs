@@ -84,6 +84,7 @@ pub fn switch_workspace(
     state: State<'_, WorkspaceState>,
 ) -> Result<String, String> {
     let app_state = app.state::<AppState>();
+    let mut active_db_path = app_state.active_db_path.lock().map_err(|e| e.to_string())?;
     let (previous_active, workspace) = {
         let service = state.service.lock().map_err(|e| e.to_string())?;
         let registry = service.load_registry()?;
@@ -112,14 +113,9 @@ pub fn switch_workspace(
     drop(app_state.db.lock().map_err(|e| e.to_string())?);
     drop(app_state.crdt.lock().map_err(|e| e.to_string())?);
     drop(app_state.sync.lock().map_err(|e| e.to_string())?);
-    drop(app_state.active_db_path.lock().map_err(|e| e.to_string())?);
     drop(app_state.passphrase.lock().map_err(|e| e.to_string())?);
 
-    let current_path = app_state
-        .active_db_path
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+    let current_path = active_db_path.as_path();
     let current_passphrase = app_state
         .passphrase
         .lock()
@@ -133,7 +129,7 @@ pub fn switch_workspace(
     }
     app_state.workspace_locked.store(true, Ordering::Release);
     if let Some(passphrase) = current_passphrase.as_deref() {
-        if let Err(error) = crate::lock_encrypted_database(&app_state.db, &current_path, passphrase)
+        if let Err(error) = crate::lock_encrypted_database(&app_state.db, current_path, passphrase)
         {
             if let Some(mut service) = previous_sync {
                 let _ = service.start(app_state.db.clone());
@@ -157,9 +153,9 @@ pub fn switch_workspace(
         let restore_result = (|| -> Result<(), String> {
             if let Some(passphrase) = current_passphrase.as_deref() {
                 let current_encryption =
-                    crate::services::encryption::EncryptionService::new(&current_path);
-                current_encryption.decrypt_to_path(passphrase, &current_path)?;
-                let current_database = crate::db::Database::open(&current_path)
+                    crate::services::encryption::EncryptionService::new(current_path);
+                current_encryption.decrypt_to_path(passphrase, current_path)?;
+                let current_database = crate::db::Database::open(current_path)
                     .map_err(|open_error| format!("Restore current workspace: {open_error}"))?;
                 *app_state.db.lock().map_err(|e| e.to_string())? = current_database;
             }
@@ -183,7 +179,7 @@ pub fn switch_workspace(
     }
     *app_state.db.lock().map_err(|e| e.to_string())? = database;
     *app_state.crdt.lock().map_err(|e| e.to_string())? = crdt;
-    *app_state.active_db_path.lock().map_err(|e| e.to_string())? = db_path;
+    *active_db_path = db_path;
     *app_state.passphrase.lock().map_err(|e| e.to_string())? = None;
     app_state
         .workspace_locked
@@ -203,6 +199,21 @@ mod tests {
         let path = root.join("corrupt.db");
         std::fs::write(&path, b"not a sqlite database").unwrap();
         assert!(prepare_workspace_database(&path, false).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_encrypted_target_opens_only_the_locked_placeholder() {
+        let root = std::env::temp_dir().join(format!("900notes-locked-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("workspace.db");
+        std::fs::write(&path, b"unopened database").unwrap();
+        std::fs::write(root.join("workspace.db.enc.previous"), b"staged").unwrap();
+        let encryption = crate::services::encryption::EncryptionService::new(&path);
+        let (placeholder, _) = prepare_workspace_database(&path, encryption.is_encrypted())
+            .expect("an encrypted target must leave its on-disk database untouched");
+        assert!(placeholder.get_setting("test").unwrap().is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), b"unopened database");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

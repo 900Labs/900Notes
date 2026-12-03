@@ -493,17 +493,15 @@ pub fn run() {
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 let state = app_handle.state::<AppState>();
+                let db_path = state
+                    .active_db_path
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let passphrase = {
                     let guard = state.passphrase.lock().unwrap_or_else(|e| e.into_inner());
                     guard.clone()
                 };
                 if let Some(ref passphrase) = passphrase {
-                    let db_path = state
-                        .active_db_path
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone();
-
                     if db_path.exists() {
                         let enc_service = services::encryption::EncryptionService::new(&db_path);
                         if enc_service.is_encrypted() {

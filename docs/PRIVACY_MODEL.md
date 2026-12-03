@@ -151,7 +151,7 @@ Only when the user explicitly takes action:
 
 - **Algorithm**: AES-256-GCM
 - **Key derivation**: Argon2id with a 32-byte salt. Earlier files use the legacy SHA-256 derivation and remain readable.
-- **Storage**: Encrypted DB in `.enc` file, salt + nonce in `.meta` JSON file
+- The encrypted database lives in `.enc` and its metadata in `.meta`. A snapshot write can leave a local `.snapshot` recovery file that holds their matching encrypted data and metadata.
 - **Passphrase**: Not stored anywhere. Held in memory only while the database is unlocked.
 - **Failure mode**: If the passphrase is lost, data is irrecoverable.
 
