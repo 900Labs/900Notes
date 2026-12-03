@@ -35,6 +35,7 @@
   let unlockPassphrase = $state('')
   let unlockError = $state<string | null>(null)
   let isUnlocking = $state(false)
+  let recoveryRequired = $state(false)
   let editorView = $state<{ scrollToHeading: (pos: number) => void } | null>(null)
 
   let savedCallback: ((e: KeyboardEvent) => void) | null = null
@@ -106,20 +107,26 @@
     installShortcuts()
   })
 
-  async function handleUnlock() {
+  async function handleUnlock(recoverSnapshot = false) {
+    if (isUnlocking || !unlockPassphrase) return
     unlockError = null
     isUnlocking = true
     try {
-      const result = await encryptionStore.unlock(unlockPassphrase)
+      const result = await encryptionStore.unlock(unlockPassphrase, recoverSnapshot)
       if (result) {
         unlockPassphrase = ''
+        recoveryRequired = false
         await loadAppData()
         installShortcuts()
       } else {
         unlockError = 'Invalid passphrase'
       }
     } catch (e) {
-      unlockError = String(e)
+      if (String(e) === 'RECOVERY_REQUIRED') {
+        recoveryRequired = true
+      } else {
+        unlockError = String(e)
+      }
     } finally {
       isUnlocking = false
     }
@@ -425,6 +432,14 @@
           {unlockError}
         </div>
       {/if}
+      {#if recoveryRequired}
+        <div class="rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200">
+          <p>{$t('security.recoveryRequired')}</p>
+          <button type="button" class="mt-3 w-full rounded-lg border border-amber-700 px-3 py-2 font-medium" disabled={isUnlocking || !unlockPassphrase} onclick={() => handleUnlock(true)}>
+            {$t('security.openOlderSnapshot')}
+          </button>
+        </div>
+      {/if}
       <div class="space-y-4">
         <input
           type="password"
@@ -436,7 +451,7 @@
         />
         <button
           type="button"
-          onclick={handleUnlock}
+          onclick={() => handleUnlock()}
           disabled={isUnlocking || !unlockPassphrase}
           class="w-full rounded-lg bg-accent hover:bg-accent-dark disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 text-white font-medium transition-colors"
         >
@@ -456,6 +471,13 @@
 
   <main id="main-content" class="flex-1 flex flex-col overflow-hidden min-w-0" aria-label="{$t('a11y.mainContent')}">
     <AppMenuBar currentPage={pageStore.currentPage} onAction={handleCommandAction} />
+
+    {#if encryptionStore.recoveryPath}
+      <div role="status" class="bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200">
+        <p>{$t('security.recoveryPreserved')}</p>
+        <p class="mt-1 break-all font-mono" dir="ltr">{encryptionStore.recoveryPath}</p>
+      </div>
+    {/if}
 
     {#if showGraph}
       <GraphView

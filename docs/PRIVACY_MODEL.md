@@ -150,7 +150,7 @@ Only when the user explicitly takes action:
 ### Database at Rest (Sprint 14)
 
 - **Algorithm**: AES-256-GCM
-- **Key derivation**: Iterative SHA-256(passphrase + 32-byte salt), 100,000 rounds
+- **Key derivation**: Argon2id with a 32-byte salt. Earlier files use the legacy SHA-256 derivation and remain readable.
 - **Storage**: Encrypted DB in `.enc` file, salt + nonce in `.meta` JSON file
 - **Passphrase**: Not stored anywhere. Held in memory only while the database is unlocked.
 - **Failure mode**: If the passphrase is lost, data is irrecoverable.
@@ -158,7 +158,7 @@ Only when the user explicitly takes action:
 ### Share Bundles (Sprint 13)
 
 - **Algorithm**: AES-256-GCM
-- **Key derivation**: Iterative SHA-256(passphrase + 32-byte salt), 100,000 rounds
+- **Key derivation**: Argon2id with a 32-byte salt. Earlier files use the legacy SHA-256 derivation and remain readable.
 - **Per-bundle**: Unique salt and nonce for every export
 - **Passphrase**: Chosen by user at export time, shared out-of-band
 
@@ -167,7 +167,7 @@ Only when the user explicitly takes action:
 1. **WAL files**: While the database is in use, Write-Ahead Log (WAL) files contain unencrypted data. These are deleted when the database is closed or checkpointed.
 2. **Plain DB while unlocked**: When encryption is enabled and the database is unlocked, the plain `.db` file exists on disk. It is removed when the app closes (if encryption is re-applied).
 3. **Memory**: The passphrase and decrypted data exist in RAM while the app is running. Memory dumps could expose them.
-4. **Key derivation**: SHA-256 is not a proper KDF. Future versions will use PBKDF2 or Argon2.
+4. **Interrupted workspace**: If the app cannot verify interrupted workspace files, it asks before opening an older encrypted snapshot. That choice preserves a local copy of the interrupted database and any SQLite journals. The recovery folder can contain unencrypted notes. Keep the folder private.
 
 ## 7. User Controls
 

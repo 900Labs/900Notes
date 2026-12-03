@@ -15,6 +15,7 @@ type HmacSha256 = Hmac<Sha256>;
 const ENCRYPTED_DB_SUFFIX: &str = ".enc";
 const META_SUFFIX: &str = ".meta";
 const INTEGRITY_SUFFIX: &str = ".integrity";
+const SQLITE_SIDECAR_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 const SALT_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
@@ -78,6 +79,12 @@ fn random_bytes(len: usize) -> Vec<u8> {
     buf
 }
 
+pub enum PreparedUnlock {
+    InvalidPassphrase,
+    RecoveryRequired,
+    Ready { recovery_path: Option<PathBuf> },
+}
+
 pub struct EncryptionService {
     db_path: PathBuf,
 }
@@ -124,6 +131,12 @@ impl EncryptionService {
         let nonce_bytes = BASE64
             .decode(&meta.nonce)
             .map_err(|e| format!("Decode nonce: {e}"))?;
+        if salt.len() != SALT_LEN {
+            return Err("Invalid encryption salt length".to_string());
+        }
+        if nonce_bytes.len() != NONCE_LEN {
+            return Err("Invalid encryption nonce length".to_string());
+        }
         Ok((salt, nonce_bytes))
     }
 
@@ -229,7 +242,13 @@ impl EncryptionService {
         if !self.is_encrypted() {
             return Err("Encryption is not enabled".to_string());
         }
+        let plaintext = self
+            .decrypt_snapshot(passphrase)?
+            .ok_or("Invalid passphrase or corrupted database")?;
+        Self::write_decrypted_database(output_path, &plaintext)
+    }
 
+    fn decrypt_snapshot(&self, passphrase: &str) -> Result<Option<Vec<u8>>, String> {
         let meta = self.read_meta()?;
         let (salt, nonce_bytes) = Self::decoded_salt_and_nonce(&meta)?;
 
@@ -240,14 +259,123 @@ impl EncryptionService {
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("AES init: {e}"))?;
 
         let nonce = Nonce::from_slice(&nonce_bytes);
-        let plaintext = cipher
-            .decrypt(nonce, ciphertext.as_ref())
-            .map_err(|_| "Invalid passphrase or corrupted database".to_string())?;
+        Ok(cipher.decrypt(nonce, ciphertext.as_ref()).ok())
+    }
 
+    fn write_decrypted_database(output_path: &Path, plaintext: &[u8]) -> Result<(), String> {
         let temp = output_path.with_extension("db.decrypting");
-        std::fs::write(&temp, &plaintext).map_err(|e| format!("Write decrypted DB: {e}"))?;
+        std::fs::write(&temp, plaintext).map_err(|e| format!("Write decrypted DB: {e}"))?;
         std::fs::rename(&temp, output_path).map_err(|e| format!("Replace decrypted DB: {e}"))?;
+        Ok(())
+    }
 
+    fn recovery_sidecars(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        SQLITE_SIDECAR_SUFFIXES.iter().map(|suffix| {
+            let mut path = self.db_path.as_os_str().to_os_string();
+            path.push(suffix);
+            PathBuf::from(path)
+        })
+    }
+
+    pub fn prepare_unlock(
+        &self,
+        passphrase: &str,
+        recover_snapshot: bool,
+    ) -> Result<PreparedUnlock, String> {
+        if !self.is_encrypted() {
+            return Ok(PreparedUnlock::InvalidPassphrase);
+        }
+        let Some(snapshot) = self.decrypt_snapshot(passphrase)? else {
+            return Ok(PreparedUnlock::InvalidPassphrase);
+        };
+
+        // A journal can contain changes outside the authenticated database file.
+        let has_plain_db = self.db_path.exists();
+        let needs_recovery = self.recovery_sidecars().any(|path| path.exists())
+            || (has_plain_db && !self.verify_integrity_tag(passphrase, &self.db_path)?);
+        if needs_recovery && !recover_snapshot {
+            return Ok(PreparedUnlock::RecoveryRequired);
+        }
+
+        let recovery_path = if needs_recovery {
+            let backup = self.preserve_recovery_files()?;
+            let replace = || {
+                // Never apply an interrupted session's journal to the older snapshot.
+                self.remove_recovery_sidecars()?;
+                Self::write_decrypted_database(&self.db_path, &snapshot)
+            };
+            replace().map_err(|e| format!("{e}. Preserved files: {}", backup.display()))?;
+            Some(backup)
+        } else {
+            if !has_plain_db {
+                Self::write_decrypted_database(&self.db_path, &snapshot)?;
+            }
+            None
+        };
+        Ok(PreparedUnlock::Ready { recovery_path })
+    }
+
+    /// Preserve all recovery inputs before replacing a stale, unauthenticated DB.
+    fn preserve_recovery_files(&self) -> Result<PathBuf, String> {
+        let parent = self
+            .db_path
+            .parent()
+            .ok_or("Database has no parent directory")?;
+        let backup = parent.join(format!("900notes-recovery-{}", uuid::Uuid::new_v4()));
+        #[cfg(unix)]
+        let create = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&backup)
+        };
+        #[cfg(not(unix))]
+        let create = std::fs::create_dir(&backup);
+        create.map_err(|e| format!("Create recovery folder: {e}"))?;
+
+        let sources = [
+            self.db_path.clone(),
+            self.encrypted_path(),
+            self.meta_path(),
+            self.integrity_path(),
+        ];
+        for source in sources.into_iter().chain(self.recovery_sidecars()) {
+            match std::fs::symlink_metadata(&source) {
+                Ok(metadata) if metadata.file_type().is_file() => {
+                    let name = source.file_name().ok_or("Invalid recovery filename")?;
+                    let preserve = || -> std::io::Result<()> {
+                        let mut input = std::fs::File::open(&source)?;
+                        let mut output = std::fs::File::create_new(backup.join(name))?;
+                        std::io::copy(&mut input, &mut output)?;
+                        output.sync_all()
+                    };
+                    preserve().map_err(|e| format!("Preserve recovery file: {e}"))?;
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "Recovery input is not a regular file: {}",
+                        source.display()
+                    ))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(format!("Inspect recovery file: {e}")),
+            }
+        }
+        #[cfg(unix)]
+        for path in [&backup, parent] {
+            std::fs::File::open(path)
+                .and_then(|directory| directory.sync_all())
+                .map_err(|e| format!("Save recovery folder: {e}"))?;
+        }
+        Ok(backup)
+    }
+
+    fn remove_recovery_sidecars(&self) -> Result<(), String> {
+        for path in self.recovery_sidecars() {
+            match std::fs::remove_file(path) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(format!("Remove preserved recovery sidecar: {e}")),
+            }
+        }
         Ok(())
     }
 
@@ -340,8 +468,7 @@ impl EncryptionService {
 
     /// Returns `Ok(true)` only when the plaintext recovery file matches the
     /// HMAC sidecar bound to the encrypted snapshot. A missing plaintext, a
-    /// missing sidecar, or a mismatch all return `Ok(false)` so the caller can
-    /// re-derive the database from the authoritative snapshot.
+    /// missing sidecar, or a mismatch all return `Ok(false)`.
     pub fn verify_integrity_tag(
         &self,
         passphrase: &str,
@@ -371,20 +498,7 @@ impl EncryptionService {
             return Ok(false);
         }
 
-        let meta = self.read_meta()?;
-        let (salt, nonce_bytes) = Self::decoded_salt_and_nonce(&meta)?;
-
-        let ciphertext =
-            std::fs::read(self.encrypted_path()).map_err(|e| format!("Read encrypted DB: {e}"))?;
-
-        let key = derive_key_for(&meta.version, passphrase, &salt);
-        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("AES init: {e}"))?;
-
-        let nonce = Nonce::from_slice(&nonce_bytes);
-        match cipher.decrypt(nonce, ciphertext.as_ref()) {
-            Ok(_) => Ok(true),
-            Err(_) => Ok(false),
-        }
+        Ok(self.decrypt_snapshot(passphrase)?.is_some())
     }
 }
 
@@ -462,6 +576,86 @@ mod tests {
             .verify_integrity_tag("strong passphrase", &path)
             .unwrap());
 
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn recovery_preserves_database_sidecars_and_snapshot() {
+        let (path, service) = fixture();
+        std::fs::write(&path, b"snapshot").unwrap();
+        service.enable_encryption("passphrase", &path).unwrap();
+        std::fs::write(&path, b"interrupted edits").unwrap();
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        std::fs::write(&wal, b"journal edits").unwrap();
+        let encrypted = std::fs::read(service.encrypted_path()).unwrap();
+        let meta = std::fs::read(service.meta_path()).unwrap();
+        assert!(matches!(
+            service.prepare_unlock("wrong passphrase", true).unwrap(),
+            PreparedUnlock::InvalidPassphrase
+        ));
+        assert!(matches!(
+            service.prepare_unlock("passphrase", false).unwrap(),
+            PreparedUnlock::RecoveryRequired
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"interrupted edits");
+        assert_eq!(std::fs::read(&wal).unwrap(), b"journal edits");
+
+        let PreparedUnlock::Ready {
+            recovery_path: Some(backup),
+        } = service.prepare_unlock("passphrase", true).unwrap()
+        else {
+            panic!("expected preserved recovery files");
+        };
+        assert!(!wal.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), b"snapshot");
+        assert_eq!(
+            std::fs::read(backup.join("workspace.db")).unwrap(),
+            b"interrupted edits"
+        );
+        assert_eq!(
+            std::fs::read(backup.join("workspace.db-wal")).unwrap(),
+            b"journal edits"
+        );
+        assert_eq!(
+            std::fs::read(backup.join("workspace.db.enc")).unwrap(),
+            encrypted
+        );
+        assert_eq!(
+            std::fs::read(backup.join("workspace.db.meta")).unwrap(),
+            meta
+        );
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn recovery_copy_failure_leaves_interrupted_files_in_place() {
+        let (path, service) = fixture();
+        std::fs::write(&path, b"snapshot").unwrap();
+        service.enable_encryption("passphrase", &path).unwrap();
+        std::fs::write(&path, b"interrupted edits").unwrap();
+        let wal = service.recovery_sidecars().next().unwrap();
+        std::fs::create_dir(&wal).unwrap();
+
+        assert!(service.prepare_unlock("passphrase", true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"interrupted edits");
+        assert!(wal.is_dir());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn malformed_workspace_metadata_returns_errors() {
+        let (path, service) = fixture();
+        std::fs::write(&path, b"snapshot").unwrap();
+        service.enable_encryption("passphrase", &path).unwrap();
+        let mut meta = service.read_meta().unwrap();
+        meta.nonce = BASE64.encode([0u8; 11]);
+        std::fs::write(service.meta_path(), serde_json::to_string(&meta).unwrap()).unwrap();
+        assert!(service.verify_passphrase("passphrase").is_err());
+        assert!(service.decrypt_to_path("passphrase", &path).is_err());
+        meta.nonce = BASE64.encode([0u8; NONCE_LEN]);
+        meta.salt = BASE64.encode([0u8; 2]);
+        std::fs::write(service.meta_path(), serde_json::to_string(&meta).unwrap()).unwrap();
+        assert!(service.verify_passphrase("passphrase").is_err());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

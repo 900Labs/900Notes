@@ -598,6 +598,7 @@ export class WorkspaceStore {
     await pageStore.flushPendingEdits?.()
     await api.switchWorkspace(id)
     encryptionStore.unlocked = false
+    encryptionStore.recoveryPath = null
     pageStore.currentPage = null
     pageStore.pageTree = []
     pageStore.recentPages = []
@@ -638,6 +639,7 @@ export class WorkspaceStore {
 export class EncryptionStore {
   enabled = $state(false)
   unlocked = $state(false)
+  recoveryPath = $state<string | null>(null)
   error = $state<string | null>(null)
 
   async checkStatus() {
@@ -663,15 +665,16 @@ export class EncryptionStore {
     }
   }
 
-  async unlock(passphrase: string) {
+  async unlock(passphrase: string, recoverSnapshot = false) {
     this.error = null
     try {
-      const result = await api.unlockDatabase(passphrase)
-      this.unlocked = result
-      if (!result) {
+      const result = await api.unlockDatabase(passphrase, recoverSnapshot)
+      this.unlocked = result.unlocked
+      this.recoveryPath = result.recoveryPath
+      if (!result.unlocked) {
         this.error = 'Invalid passphrase'
       }
-      return result
+      return result.unlocked
     } catch (e) {
       this.error = String(e)
       throw e

@@ -392,8 +392,8 @@ export const isEncryptionEnabled = (): Promise<boolean> =>
 export const enableEncryption = (passphrase: string): Promise<void> =>
   invoke('enable_encryption', { passphrase })
 
-export const unlockDatabase = (passphrase: string): Promise<boolean> =>
-  invoke('unlock_database', { passphrase })
+export const unlockDatabase = (passphrase: string, recoverSnapshot = false): Promise<{ unlocked: boolean; recoveryPath: string | null }> =>
+  invoke('unlock_database', { passphrase, recoverSnapshot })
 
 export const disableEncryption = (passphrase: string): Promise<void> =>
   invoke('disable_encryption', { passphrase })

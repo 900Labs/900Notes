@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use tauri::{AppHandle, Manager, State};
 
-use crate::services::encryption::EncryptionService;
+use crate::services::encryption::{EncryptionService, PreparedUnlock};
 use crate::AppState;
 use std::sync::atomic::Ordering;
 
@@ -50,46 +50,44 @@ pub fn enable_encryption(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlockResult {
+    unlocked: bool,
+    recovery_path: Option<String>,
+}
+
 #[tauri::command]
 pub fn unlock_database(
     passphrase: String,
-    app: AppHandle,
+    recover_snapshot: Option<bool>,
     state: State<'_, AppState>,
-) -> Result<bool, String> {
-    let service = get_encryption_service(&app)?;
-    if !service.is_encrypted() {
-        return Ok(false);
-    }
-
+) -> Result<UnlockResult, String> {
     let db_path = state
         .active_db_path
         .lock()
         .map_err(|e| e.to_string())?
         .clone();
+    let service = EncryptionService::new(&db_path);
 
-    // A plaintext database left by an interrupted session may be newer than the
-    // encrypted snapshot. Validate the passphrase against the snapshot first,
-    // then authenticate the leftover plaintext against an HMAC sidecar bound to
-    // that snapshot before trusting it. A file swapped into the app data
-    // directory by a local attacker fails this check and is discarded.
-    if db_path.exists() {
-        if !service.verify_passphrase(&passphrase)? {
-            return Ok(false);
-        }
-        if !service.verify_integrity_tag(&passphrase, &db_path)? {
-            // The recovery file is missing, stale, or tampered. Fall back to the
-            // authoritative snapshot rather than opening an untrusted file.
-            eprintln!(
-                "Encryption integrity check failed for recovery DB; re-deriving from snapshot."
-            );
-            service.decrypt_to_path(&passphrase, &db_path)?;
-        }
-    } else {
-        service.decrypt_to_path(&passphrase, &db_path)?;
-    }
+    let recovery_path =
+        match service.prepare_unlock(&passphrase, recover_snapshot.unwrap_or(false))? {
+            PreparedUnlock::InvalidPassphrase => {
+                return Ok(UnlockResult {
+                    unlocked: false,
+                    recovery_path: None,
+                });
+            }
+            PreparedUnlock::RecoveryRequired => return Err("RECOVERY_REQUIRED".to_string()),
+            PreparedUnlock::Ready { recovery_path } => {
+                recovery_path.map(|path| path.display().to_string())
+            }
+        };
 
-    let database =
-        crate::db::Database::open(&db_path).map_err(|e| format!("Open decrypted DB: {e}"))?;
+    let database = crate::db::Database::open(&db_path).map_err(|e| match &recovery_path {
+        Some(path) => format!("Open decrypted DB: {e}. Preserved files: {path}"),
+        None => format!("Open decrypted DB: {e}"),
+    })?;
 
     *state.db.lock().map_err(|e| e.to_string())? = database;
     *state.passphrase.lock().map_err(|e| e.to_string())? = Some(passphrase.clone());
@@ -103,7 +101,10 @@ pub fn unlock_database(
         eprintln!("Failed to start web clipper server after unlock: {error}");
     }
 
-    Ok(true)
+    Ok(UnlockResult {
+        unlocked: true,
+        recovery_path,
+    })
 }
 
 #[tauri::command]

@@ -1355,6 +1355,47 @@ impl Database {
         Ok(())
     }
 
+    /// Resolve previously missing wiki links when new pages are imported, without
+    /// changing links that already have a target.
+    pub fn resolve_unresolved_links_to_pages(&self, imported_ids: &[&str]) -> Result<(), DbError> {
+        let mut targets = HashMap::new();
+        for id in imported_ids {
+            let page = self.get_page_by_id(id)?;
+            if page.deleted_at.is_none() {
+                targets.entry(page.title.to_lowercase()).or_insert(page.id);
+            }
+        }
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let pages = self.get_all_pages()?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT source_page_id, link_text FROM links")?;
+        let existing: std::collections::HashSet<(String, String)> = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .map(|row| row.map(|(source, text)| (source, text.to_lowercase())))
+            .collect::<Result<_, _>>()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        for page in pages {
+            for title in extract_wiki_links(&page.content) {
+                let key = title.to_lowercase();
+                if existing.contains(&(page.id.clone(), key.clone())) {
+                    continue;
+                }
+                if let Some(target_id) = targets.get(&key) {
+                    self.conn.execute(
+                        "INSERT INTO links (id, source_page_id, target_page_id, link_text, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![uuid::Uuid::new_v4().to_string(), page.id, target_id, title, now],
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn rebuild_all_links(&self) -> Result<(), DbError> {
         let mut stmt = self
             .conn
