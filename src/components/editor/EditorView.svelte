@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount } from 'svelte'
   import type { Page } from '../../lib/types'
   import { pageStore, tagStore, attachmentStore, historyStore } from '../../stores/app.svelte'
   import { t } from '../../i18n'
@@ -28,6 +28,8 @@
 
   let editorElement: HTMLElement
   let pmView: PMEditorView | null = null
+  let mounted = $state(false)
+  let favoriteRequest = 0
   let titleValue = $state('')
   let iconValue = $state('')
   const saver = new DebouncedPageSave(
@@ -50,11 +52,14 @@
 
   async function loadPageTitles() {
     const titles = await api.getPageTitles()
-    pageTitles = titles.map(([id, title]) => ({ id, title }))
+    if (mounted) pageTitles = titles.map(([id, title]) => ({ id, title }))
   }
 
   async function loadFavoriteState() {
-    isFavorite = await historyStore.checkFavorite(page.id)
+    const pageId = page.id
+    const request = ++favoriteRequest
+    const favorite = await historyStore.checkFavorite(pageId)
+    if (mounted && request === favoriteRequest && page.id === pageId) isFavorite = favorite
   }
 
   function debounceSave(pageId: string, content: string) {
@@ -210,54 +215,47 @@
     }
   }
 
-  onMount(async () => {
+  onMount(() => {
     pageStore.flushPendingEdits = flushEditor
-    await loadPageTitles()
-    await loadFavoriteState()
-
-    pmView = editorLib.createEditor(editorElement, page.content, {
-      onChange: (content) => debounceSave(page.id, content),
-      onWikiLinkClick: handleWikiLinkClick,
-      getPageTitles: () => pageTitles,
-      getPageId: () => page.id,
-    })
-
     window.addEventListener('wiki-link-start', handleWikiLinkStart as EventListener)
     window.addEventListener('wiki-link-query', handleWikiLinkQuery as EventListener)
     window.addEventListener('wiki-link-close', handleWikiLinkClose)
-  })
+    mounted = true
+    void loadPageTitles().catch(console.error)
 
-  onDestroy(() => {
-    if (pmView) {
-      editorLib.destroyEditor(pmView)
+    return () => {
+      mounted = false
+      favoriteRequest++
+      if (pmView) editorLib.destroyEditor(pmView)
+      pmView = null
+      if (pageStore.flushPendingEdits === flushEditor) pageStore.flushPendingEdits = null
+      window.removeEventListener('wiki-link-start', handleWikiLinkStart as EventListener)
+      window.removeEventListener('wiki-link-query', handleWikiLinkQuery as EventListener)
+      window.removeEventListener('wiki-link-close', handleWikiLinkClose)
     }
-    pageStore.flushPendingEdits = null
-    window.removeEventListener('wiki-link-start', handleWikiLinkStart as EventListener)
-    window.removeEventListener('wiki-link-query', handleWikiLinkQuery as EventListener)
-    window.removeEventListener('wiki-link-close', handleWikiLinkClose)
   })
 
-  // Re-create editor when page changes
+  // One view per mounted page/revision. Capture the page id in its callbacks.
   let lastPageId = ''
   let lastReloadToken = -1
   $effect(() => {
     const reloadToken = pageStore.editorReloadToken
-    if (page.id !== lastPageId || reloadToken !== lastReloadToken) {
-      lastPageId = page.id
-      lastReloadToken = reloadToken
-      titleValue = page.title
-      iconValue = page.icon || ''
-      if (pmView) {
-        editorLib.destroyEditor(pmView)
-      }
-      pmView = editorLib.createEditor(editorElement, page.content, {
-        onChange: (content) => debounceSave(page.id, content),
-        onWikiLinkClick: handleWikiLinkClick,
-        getPageTitles: () => pageTitles,
-        getPageId: () => page.id,
-      })
-      loadFavoriteState()
-    }
+    const pageId = page.id
+    if (!mounted || (pageId === lastPageId && reloadToken === lastReloadToken)) return
+    lastPageId = pageId
+    lastReloadToken = reloadToken
+    titleValue = page.title
+    iconValue = page.icon || ''
+    if (pmView) editorLib.destroyEditor(pmView)
+    pmView = editorLib.createEditor(editorElement, page.content, {
+      onChange: (content) => debounceSave(pageId, content),
+      onWikiLinkClick: handleWikiLinkClick,
+      getPageTitles: () => pageTitles,
+      getPageId: () => pageId,
+    })
+    showWikiAutocomplete = false
+    wikiTriggerFrom = null
+    void loadFavoriteState().catch(console.error)
   })
 
   async function handleToolbarAction(action: string) {

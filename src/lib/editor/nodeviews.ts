@@ -281,6 +281,67 @@ export class MermaidBlockView implements NodeView {
   }
 }
 
+export class ImageView implements NodeView {
+  dom: HTMLImageElement
+  private node: Node
+  private url: string | null = null
+  private generation = 0
+  private destroyed = false
+
+  constructor(node: Node) {
+    this.node = node
+    this.dom = document.createElement('img')
+    this.dom.className = 'pm-image'
+    this.render()
+  }
+
+  private render() {
+    const generation = ++this.generation
+    if (this.url) URL.revokeObjectURL(this.url)
+    this.url = null
+    const { src, alt, title, attachmentId } = this.node.attrs
+    this.dom.alt = alt || ''
+    this.dom.title = title || ''
+    if (attachmentId) this.dom.setAttribute('data-attachment-id', attachmentId)
+    else this.dom.removeAttribute('data-attachment-id')
+    // Saved blob URLs belong to an earlier session. Resolve their stored bytes.
+    if (attachmentId && (!src || src.startsWith('blob:'))) {
+      this.dom.removeAttribute('src')
+      void this.load(attachmentId, generation)
+    } else if (src) this.dom.src = src
+    else this.dom.removeAttribute('src')
+  }
+
+  private async load(attachmentId: string, generation: number) {
+    try {
+      const resp = await api.getAttachment(attachmentId)
+      if (this.destroyed || generation !== this.generation) return
+      this.url = URL.createObjectURL(new Blob([new Uint8Array(resp.data)], { type: resp.attachment.mimeType }))
+      this.dom.src = this.url
+    } catch (error) {
+      if (!this.destroyed && generation === this.generation) console.error('Image attachment failed:', error)
+    }
+  }
+
+  update(node: Node): boolean {
+    if (node.type !== this.node.type) return false
+    if (!node.sameMarkup(this.node)) {
+      this.node = node
+      this.render()
+    } else this.node = node
+    return true
+  }
+
+  ignoreMutation(): boolean { return true }
+
+  destroy() {
+    this.destroyed = true
+    this.generation++
+    if (this.url) URL.revokeObjectURL(this.url)
+    this.url = null
+  }
+}
+
 export class AudioBlockView implements NodeView {
   dom: HTMLElement
   private node: Node
@@ -404,6 +465,7 @@ function formatDuration(sec: number): string {
 
 export function createNodeViews(): Record<string, (node: Node, view: EditorView, getPos: () => number | undefined) => NodeView> {
   return {
+    image: (node) => new ImageView(node),
     math_inline: (node, view, getPos) => new MathInlineView(node, view, getPos),
     math_block: (node, view, getPos) => new MathBlockView(node, view, getPos),
     mermaid_block: (node, view, getPos) => new MermaidBlockView(node, view, getPos),

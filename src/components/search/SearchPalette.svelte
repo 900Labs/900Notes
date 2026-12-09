@@ -17,6 +17,7 @@
   let selected = $state(0)
   let searchTimer: ReturnType<typeof setTimeout> | null = null
   let inputElement: HTMLInputElement
+  let dialogElement: HTMLDivElement
 
   type SnippetPart = {
     text: string
@@ -24,7 +25,13 @@
   }
 
   onMount(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
     inputElement.focus()
+    return () => {
+      if (previouslyFocused?.isConnected && (dialogElement?.contains(document.activeElement) || document.activeElement === document.body)) {
+        previouslyFocused.focus()
+      }
+    }
   })
 
   function handleSearch() {
@@ -36,9 +43,12 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    e.stopPropagation()
+    if (e.isComposing || e.key === 'Process') return
+    if (e.key !== 'Escape' && e.target !== inputElement) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      selected = Math.min(selected + 1, results.length - 1)
+      selected = Math.min(selected + 1, Math.max(results.length - 1, 0))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       selected = Math.max(selected - 1, 0)
@@ -95,20 +105,18 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
 <!-- Backdrop -->
 <div
   class="fixed inset-0 z-50 bg-black/35 dark:bg-black/60 backdrop-blur-sm flex items-start justify-center pt-[12vh]"
   onclick={onClose}
-  onkeydown={(e) => { if (e.key === 'Escape') onClose() }}
   role="presentation"
 >
   <!-- Search Panel -->
   <div
     class="bg-white dark:bg-gray-900 rounded-lg shadow-[0_24px_80px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_90px_rgba(0,0,0,0.55)] w-full max-w-lg overflow-hidden border border-gray-200 dark:border-gray-700"
     onclick={(e) => e.stopPropagation()}
-    onkeydown={(e) => e.stopPropagation()}
+    onkeydown={handleKeydown}
+    bind:this={dialogElement}
     role="dialog"
     aria-modal="true"
     tabindex="-1"

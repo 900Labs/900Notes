@@ -332,17 +332,19 @@
         showOutline = !showOutline
         break
       case 'toggleGraph':
+        if (!showGraph) await pageStore.flushPendingEdits?.()
         graphFocusPageId = null
         showGraph = !showGraph
         break
       case 'openLocalGraph':
         if (pageStore.currentPage) {
+          await pageStore.flushPendingEdits?.()
           graphFocusPageId = pageStore.currentPage.id
           showGraph = true
         }
         break
       case 'closeGraph':
-        showGraph = !showGraph
+        showGraph = false
         graphFocusPageId = null
         break
       case 'toggleSmartFolders':

@@ -4,7 +4,7 @@ import { keymap } from 'prosemirror-keymap'
 import { history, undo, redo } from 'prosemirror-history'
 import { baseKeymap, toggleMark, setBlockType, wrapIn } from 'prosemirror-commands'
 import { dropCursor } from 'prosemirror-dropcursor'
-import { InputRule, inputRules } from 'prosemirror-inputrules'
+import { InputRule, inputRules, wrappingInputRule } from 'prosemirror-inputrules'
 import { schema } from './schema'
 import { createNodeViews } from './nodeviews'
 import * as api from '../api'
@@ -85,33 +85,16 @@ function buildKeymaps() {
   })
 }
 
-function buildInputRules() {
+export function buildInputRules() {
   return inputRules({
     rules: [
       // Heading shortcuts: # ## ###
       headingRule(1),
       headingRule(2),
       headingRule(3),
-      // Bullet list: - or * at start
-      new InputRule(/^[-*]\s$/, (state, _match, start, end) => {
-        const tr = state.tr.delete(start, end)
-        const $start = tr.doc.resolve(start)
-        const range = $start.blockRange()
-        if (range) {
-          tr.wrap(range, [schema.nodes.bullet_list.create()])
-        }
-        return tr
-      }),
-      // Ordered list: 1. at start
-      new InputRule(/^1\.\s$/, (state, _match, start, end) => {
-        const tr = state.tr.delete(start, end)
-        const $start = tr.doc.resolve(start)
-        const range = $start.blockRange()
-        if (range) {
-          tr.wrap(range, [schema.nodes.ordered_list.create()])
-        }
-        return tr
-      }),
+      // findWrapping supplies the required list_item around each paragraph.
+      wrappingInputRule(/^[-*]\s$/, schema.nodes.bullet_list),
+      wrappingInputRule(/^1\.\s$/, schema.nodes.ordered_list),
       // Todo item: [] at start
       new InputRule(/^\[\]\s$/, (state, _match, start, end) => {
         return state.tr
@@ -372,7 +355,7 @@ function buildImagePastePlugin(callbacks: EditorCallbacks): Plugin {
   })
 }
 
-async function insertImageFromFile(view: EditorView, file: File, callbacks: EditorCallbacks) {
+export async function insertImageFromFile(view: EditorView, file: File, callbacks: EditorCallbacks) {
   const pageId = callbacks.getPageId?.()
   if (!pageId) return
   if (file.size > MAX_ATTACHMENT_BYTES) {
@@ -380,6 +363,7 @@ async function insertImageFromFile(view: EditorView, file: File, callbacks: Edit
   }
 
   const arrayBuffer = await file.arrayBuffer()
+  if (view.isDestroyed || callbacks.getPageId?.() !== pageId) return
   const data = Array.from(new Uint8Array(arrayBuffer))
 
   const attachment = await api.createAttachment({
@@ -389,9 +373,10 @@ async function insertImageFromFile(view: EditorView, file: File, callbacks: Edit
     data,
   })
 
-  const blobUrl = URL.createObjectURL(file)
+  if (view.isDestroyed || callbacks.getPageId?.() !== pageId) return
+
   const imageNode = schema.nodes.image.create({
-    src: blobUrl,
+    src: '',
     alt: file.name,
     title: '',
     attachmentId: attachment.id,
