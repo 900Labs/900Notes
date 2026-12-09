@@ -12,6 +12,21 @@ This document tracks the build → review cycle for each post-MVP sprint. No spr
 
 ---
 
+## Desktop workflow follow-up
+
+**Date** 2026-12-09
+
+- The editor owns one ProseMirror view per page and revision. Entering the graph first saves pending edits.
+- The command palette supports Arrow Up, Arrow Down, Enter, and Escape from its input, including focus restoration on dismissal. Search, template, capture, and settings dialogs handle their own keys.
+- Pasted and dropped images reopen from the stored attachment. Notion and Obsidian Markdown imports retain text around multiple lists and discover notes in nested directories.
+- Verification on the implementation commit `4edc54c` passed 28 frontend tests, 75 Rust tests, type checking, Clippy, and the desktop and mobile frontend builds.
+- A network-isolated native rehearsal passed 18 initial and seven restart checks on Apple Silicon macOS and Linux ARM64. It covered the editor, keyboard navigation, search, images, imports, and encrypted backup and restore.
+- The rehearsal used synthetic data and a debug test harness. Packaged installation, upgrades, and a native Windows walkthrough remain unverified.
+- Import now retains Markdown text across list sections. It still leaves Markdown links and image references as text and skips linked asset files.
+- PDFKit displayed incorrect glyphs for accented Latin, Hindi, and Arabic text in an exported sample. This needs a separate PDF export fix.
+
+---
+
 ## Sprint 1: Navigation & Structure
 
 **Status**: ✅ PASSED

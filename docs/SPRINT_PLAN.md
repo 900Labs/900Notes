@@ -2,7 +2,7 @@
 
 **Status**: Complete. The 20 planned post-MVP feature sprints were rechecked against `docs/SPRINT_REVIEW_LOG.md` on 2026-07-05, and every sprint is recorded there as passed.
 
-20 feature sprints across 7 phases. Each sprint is 2 weeks. 2-3 features per sprint. A separate public-readiness sprint now tracks release hygiene after the feature roadmap.
+20 feature sprints across 7 phases. Each sprint is 2 weeks. 2-3 features per sprint. A separate public-readiness sprint now tracks release hygiene after the feature roadmap. The [desktop workflow follow-up](SPRINT_REVIEW_LOG.md#desktop-workflow-follow-up) records subsequent product fixes and offline rehearsal coverage.
 
 ---
 
