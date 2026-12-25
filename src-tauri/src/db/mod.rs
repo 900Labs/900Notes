@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::models::*;
 
-const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 const SEARCH_HIGHLIGHT_START: &str = "\u{001f}900notes_mark_start\u{001f}";
 const SEARCH_HIGHLIGHT_END: &str = "\u{001f}900notes_mark_end\u{001f}";
 

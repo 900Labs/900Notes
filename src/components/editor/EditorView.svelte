@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { saveBytes } from '../../lib/native-save'
   import type { Page } from '../../lib/types'
   import { pageStore, tagStore, attachmentStore, historyStore } from '../../stores/app.svelte'
   import { t } from '../../i18n'
@@ -133,19 +134,23 @@
     exporting = true
     try {
       await flushEditor()
-      const bytes = await api.exportPagePdf(page.id)
-      const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${page.title || 'untitled'}.pdf`
-      a.click()
-      URL.revokeObjectURL(url)
-      showToast($t('pdf.exported'), 'success')
+      const { id, title } = page
+      if (await saveBytes(`${title || 'untitled'}.pdf`, await api.exportPagePdf(id))) {
+        showToast($t('pdf.exported'), 'success')
+      }
     } catch (e) {
       showToast($t('pdf.exportFailed') + ': ' + String(e), 'error')
     }
     exporting = false
+  }
+
+  async function downloadAttachment(id: string) {
+    try {
+      const { attachment, data } = await api.getAttachment(id)
+      await saveBytes(attachment.fileName, data)
+    } catch (error) {
+      showToast(`${$t('attachment.download')}: ${String(error)}`, 'error')
+    }
   }
 
   async function handleOcrAttachment(attachmentId: string) {
@@ -391,6 +396,15 @@
       {/each}
     {/if}
   </div>
+
+  {#if attachmentStore.attachments.some((a) => !a.isImage)}
+    <div class="px-12 pt-4 max-w-3xl mx-auto w-full text-sm">
+      <span class="text-gray-500 dark:text-gray-400">{$t('attachment.title')}:</span>
+      {#each attachmentStore.attachments.filter((a) => !a.isImage) as att (att.id)}
+        <button class="ml-2 underline" onclick={() => downloadAttachment(att.id)}>{att.fileName}</button>
+      {/each}
+    </div>
+  {/if}
 
   <!-- Page Header -->
   <div class="px-12 pt-8 pb-2 max-w-3xl mx-auto w-full">

@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte'
   import { listen, type UnlistenFn } from '@tauri-apps/api/event'
   import { getCurrentWindow } from '@tauri-apps/api/window'
+  import { message } from '@tauri-apps/plugin-dialog'
   import Sidebar from './components/sidebar/Sidebar.svelte'
   import AppMenuBar from './components/AppMenuBar.svelte'
   import HomeDashboard from './components/HomeDashboard.svelte'
@@ -19,6 +20,7 @@
   import { t, locale, setLocale } from './i18n'
   import * as api from './lib/api'
   import { CloseCoordinator } from './lib/close-coordinator'
+  import { saveBytes } from './lib/native-save'
 
   let showCommandPalette = $state(false)
   let showTemplatePicker = $state(false)
@@ -381,30 +383,21 @@
         }
         break
       }
-      case 'exportPagePdf': {
-        if (pageStore.currentPage) {
-          await pageStore.flushPendingEdits?.()
-          const bytes = await api.exportPagePdf(pageStore.currentPage.id)
-          const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })
-          const url = URL.createObjectURL(blob)
-          const a = document.createElement('a')
-          a.href = url
-          a.download = `${pageStore.currentPage.title || 'untitled'}.pdf`
-          a.click()
-          URL.revokeObjectURL(url)
-        }
-        break
-      }
+      case 'exportPagePdf':
       case 'exportWorkspacePdf': {
-        await pageStore.flushPendingEdits?.()
-        const bytes = await api.exportWorkspacePdf()
-        const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = '900notes-workspace.pdf'
-        a.click()
-        URL.revokeObjectURL(url)
+        const page = pageStore.currentPage
+        if (action === 'exportPagePdf' && !page) break
+
+        try {
+          await pageStore.flushPendingEdits?.()
+          if (action === 'exportPagePdf' && page) {
+            await saveBytes(`${page.title || 'untitled'}.pdf`, await api.exportPagePdf(page.id))
+          } else {
+            await saveBytes('900notes-workspace.pdf', await api.exportWorkspacePdf())
+          }
+        } catch (error) {
+          await message(String(error), { title: $t('pdf.exportFailed'), kind: 'error' })
+        }
         break
       }
     }
