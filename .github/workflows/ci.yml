@@ -94,3 +94,69 @@ jobs:
       - run: npm run check
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: cargo build --manifest-path src-tauri/Cargo.toml
+
+      - name: Install Tauri CLI for Windows packaging
+        if: runner.os == 'Windows'
+        run: cargo install tauri-cli --version 2.11.4 --locked
+
+      - name: Build unsigned Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP 'tauri-unsigned.json'
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content $config
+          npm run tauri:build -- --ci --bundles nsis,msi --config $config
+
+      - name: Install and launch the NSIS and MSI packages
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $bundle = 'src-tauri/target/release/bundle'
+          $workspace = Join-Path $env:APPDATA 'com.ninelabs.notes'
+          $database = Join-Path $workspace '900notes.db'
+
+          foreach ($kind in 'nsis', 'msi') {
+            if (Test-Path $workspace) { throw 'Expected a fresh Windows workspace' }
+            $installDir = Join-Path $env:RUNNER_TEMP "900notes-$kind"
+            if ($kind -eq 'nsis') {
+              $installer = Get-Item "$bundle/nsis/*-setup.exe"
+              $setup = Start-Process $installer.FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+            } else {
+              $installer = Get-Item "$bundle/msi/*.msi"
+              $arguments = "/i `"$($installer.FullName)`" /quiet /norestart INSTALLDIR=`"$installDir`" /log `"$env:RUNNER_TEMP\900notes-msi.log`""
+              $setup = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+            }
+            if ($setup.ExitCode -ne 0) {
+              if ($kind -eq 'msi') { Get-Content "$env:RUNNER_TEMP\900notes-msi.log" -Tail 100 -ErrorAction SilentlyContinue }
+              throw "$kind setup exited with code $($setup.ExitCode)"
+            }
+
+            $licenses = @(Get-ChildItem $installDir -Filter '*-OFL.txt' -Recurse)
+            if ($licenses.Count -ne 5) { throw "$kind installer did not include all five font license notices" }
+
+            $app = Start-Process (Join-Path $installDir 'notes.exe') -PassThru
+            try {
+              $ready = $false
+              for ($attempt = 0; $attempt -lt 60; $attempt++) {
+                $app.Refresh()
+                if ($app.HasExited) { throw "$kind app exited with code $($app.ExitCode)" }
+                if ($app.MainWindowTitle -eq '900Notes' -and (Test-Path $database)) {
+                  $ready = $true
+                  break
+                }
+                Start-Sleep -Seconds 1
+              }
+              if (-not $ready) { throw "$kind app did not open a window and initialize a workspace" }
+            } finally {
+              if (-not $app.HasExited) {
+                if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id -Force }
+                $app.WaitForExit()
+              }
+            }
+
+            python -c "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); assert db.execute('PRAGMA integrity_check').fetchone() == ('ok',); db.execute('SELECT id FROM pages LIMIT 1').fetchall()" $database
+            if ($LASTEXITCODE -ne 0) { throw "$kind app did not create a valid SQLite workspace" }
+            Move-Item $workspace (Join-Path $env:RUNNER_TEMP "900notes-$kind-workspace")
+            Write-Host "$kind installer opened 900Notes and initialized a valid workspace"
+          }
