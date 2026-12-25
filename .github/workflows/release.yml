@@ -236,6 +236,20 @@ jobs:
           fi
           npm run tauri:build
 
+      # Tauri's updater bundle signs the AppImage, but not the DEB or RPM.
+      - name: Sign Linux packages for the updater
+        shell: bash
+        run: |
+          shopt -s nullglob
+          debs=(src-tauri/target/release/bundle/deb/*.deb)
+          rpms=(src-tauri/target/release/bundle/rpm/*.rpm)
+          if [[ ${#debs[@]} -ne 1 || ${#rpms[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one DEB and one RPM to sign."
+            exit 1
+          fi
+          cargo tauri signer sign "${debs[0]}"
+          cargo tauri signer sign "${rpms[0]}"
+
       - name: Generate package checksums
         run: |
           shasum -a 256 \
@@ -253,6 +267,8 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/appimage/*.AppImage.sig
+            src-tauri/target/release/bundle/deb/*.deb.sig
+            src-tauri/target/release/bundle/rpm/*.rpm.sig
             src-tauri/target/release/bundle/SHA256SUMS
 
   publish:

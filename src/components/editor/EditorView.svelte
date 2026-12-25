@@ -255,6 +255,7 @@
     pmView = editorLib.createEditor(editorElement, page.content, {
       onChange: (content) => debounceSave(pageId, content),
       onWikiLinkClick: handleWikiLinkClick,
+      onImagePasteError: () => showToast($t('editor.imagePasteFailed'), 'error'),
       getPageTitles: () => pageTitles,
       getPageId: () => pageId,
     })
@@ -466,6 +467,7 @@
 
 {#if toast}
   <div
+    role={toast.type === 'error' ? 'alert' : 'status'}
     class="fixed bottom-4 right-4 z-50 px-4 py-2 rounded-lg shadow-lg text-sm {toast.type === 'success' ? 'bg-green-600 text-white' : 'bg-red-600 text-white'}"
   >
     {toast.msg}
