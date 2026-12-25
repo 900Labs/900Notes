@@ -234,9 +234,11 @@ fn import_markdown_directory(db: &Database, dir_path: &str) -> ImportResult {
                     )?;
                     let nodes = import_linked_assets(
                         db,
-                        root_cap,
-                        index,
-                        root,
+                        AssetSource {
+                            root_cap,
+                            index,
+                            root,
+                        },
                         &path,
                         &page.id,
                         &content,
@@ -475,16 +477,25 @@ fn find_unique_basename(
     }
 }
 
+struct AssetSource<'a> {
+    root_cap: &'a cap_std::fs::Dir,
+    index: &'a HashMap<String, Vec<PathBuf>>,
+    root: &'a Path,
+}
+
 fn import_linked_assets(
     db: &Database,
-    root_cap: &cap_std::fs::Dir,
-    index: &HashMap<String, Vec<PathBuf>>,
-    root: &Path,
+    source: AssetSource<'_>,
     note: &Path,
     page_id: &str,
     content: &str,
     errors: &mut Vec<String>,
 ) -> Result<Vec<Value>, String> {
+    let AssetSource {
+        root_cap,
+        index,
+        root,
+    } = source;
     let mut nodes = markdown_text_to_prosemirror(content);
     let mut stored: HashMap<PathBuf, String> = HashMap::new();
     let mut images: Vec<(usize, Value)> = Vec::new();
