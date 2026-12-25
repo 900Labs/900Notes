@@ -12,10 +12,12 @@ Run the public release gate before making the repository public or tagging a pub
 ./scripts/verify-public-release.sh
 npm run build:mobile
 npm audit
-npm run tauri:build
+npm run tauri:build -- --config src-tauri/tauri.unsigned.conf.json
 ```
 
 The same release package lane is available as the manual **Release Gate** GitHub Actions workflow.
+
+Run `npm run check:release` to test tag/version agreement, platform asset names and signatures, checksum generation, and the draft upload verification gate with local fixtures.
 
 ## Checks
 

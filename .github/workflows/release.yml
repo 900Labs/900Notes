@@ -1,11 +1,7 @@
 name: Release
 
-# Builds and signs platform installers when a v* tag is pushed, or on demand.
-# Signing credentials are read from the `release` environment (Settings >
-# Environments > release), never from repository-level secrets. Each build job
-# runs in that environment, so the secrets are only injected there and can be
-# gated behind a required reviewer. Without credentials the jobs still produce
-# unsigned artifacts, identical to the manual release-gate workflow.
+# Tagged releases use the protected signing environment. Manual dispatch
+# delegates to the unsigned preview workflow.
 
 on:
   push:
@@ -14,15 +10,47 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Git ref to build from (defaults to the pushed tag or branch)"
+        description: "Git ref to build as an unsigned preview"
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  preview:
+    name: Build unsigned preview
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      ref: ${{ inputs.ref || github.sha }}
+
+  preflight:
+    name: Validate release source
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate package and tag versions
+        shell: bash
+        run: npm run check:version -- --tag "$GITHUB_REF_NAME"
+
+      - name: Pin the validated commit
+        id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   macos:
     name: macOS bundle
+    needs: preflight
     runs-on: macos-latest
     environment: release
     env:
@@ -31,7 +59,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -48,27 +77,34 @@ jobs:
       - name: Clear any stray Apple signing env vars
         run: |
           for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            if [ -n "$(eval echo \${$var:-})" ]; then
+            if [ -n "${!var}" ]; then
               echo "WARNING: $var is set in the environment; clearing it to prevent codesign import failure"
               echo "$var=" >> "$GITHUB_ENV"
             fi
           done
 
       - name: macOS Tauri bundle
-        run: npm run tauri:build
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ARCH" != ARM64 ]]; then
+            echo "::error::macOS updater assets must be built on an ARM64 runner."
+            exit 1
+          fi
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::error::The release environment needs an updater signing key."
+            exit 1
+          fi
+          npm run tauri:build
 
       - name: Generate DMG checksum
         run: |
           shasum -a 256 src-tauri/target/release/bundle/dmg/*.dmg \
             | tee src-tauri/target/release/bundle/dmg/SHA256SUMS
 
-      - name: Determine artifact label
-        id: label
-        run: echo "kind=unsigned" >> "$GITHUB_OUTPUT"
-
       - uses: actions/upload-artifact@v4
         with:
-          name: 900notes-macos-${{ steps.label.outputs.kind }}
+          name: 900notes-macos
+          if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/dmg/SHA256SUMS
@@ -77,6 +113,7 @@ jobs:
 
   windows:
     name: Windows bundle
+    needs: preflight
     runs-on: windows-latest
     environment: release
     env:
@@ -86,7 +123,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -102,11 +140,14 @@ jobs:
         if: ${{ env.HAS_WIN == 'true' }}
         id: cert
         shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
-          [System.Convert]::FromBase64String("${{ secrets.WINDOWS_CERTIFICATE }}") |
+          [System.Convert]::FromBase64String($env:WINDOWS_CERTIFICATE) |
             Set-Content -Path $pfxPath -AsByteStream
-          $securePin = ConvertTo-SecureString "${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}" -AsPlainText -Force
+          $securePin = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
           $imported = Import-PfxCertificate -FilePath $pfxPath `
             -CertStoreLocation Cert:\CurrentUser\My -Password $securePin
           "thumbprint=$($imported.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -126,13 +167,18 @@ jobs:
           $overlay | ConvertTo-Json -Depth 10 |
             Out-File -FilePath src-tauri/tauri.windows-sign.conf.json -Encoding utf8
 
-      - name: Windows Tauri bundle (signed)
-        if: ${{ env.HAS_WIN == 'true' }}
-        run: npm run tauri:build -- --config src-tauri/tauri.windows-sign.conf.json
-
-      - name: Windows Tauri bundle (unsigned)
-        if: ${{ env.HAS_WIN == 'false' }}
-        run: npm run tauri:build
+      - name: Windows Tauri bundle
+        shell: bash
+        run: |
+          overlays=()
+          if [[ "$HAS_WIN" == true ]]; then
+            overlays+=(--config src-tauri/tauri.windows-sign.conf.json)
+          fi
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::error::The release environment needs an updater signing key."
+            exit 1
+          fi
+          npm run tauri:build -- "${overlays[@]}"
 
       - name: Generate installer checksums
         shell: pwsh
@@ -143,24 +189,19 @@ jobs:
               Format-List | Out-File -FilePath $sums -Encoding utf8
           }
 
-      - name: Determine artifact label
-        id: label
-        shell: bash
-        run: |
-          if [ "$HAS_WIN" = "true" ]; then echo "kind=signed" >> "$GITHUB_OUTPUT"; else echo "kind=unsigned" >> "$GITHUB_OUTPUT"; fi
-
       - uses: actions/upload-artifact@v4
         with:
-          name: 900notes-windows-${{ steps.label.outputs.kind }}
+          name: 900notes-windows
+          if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/SHA256SUMS
-            src-tauri/target/release/bundle/nsis/*-setup.nsis.zip
-            src-tauri/target/release/bundle/nsis/*-setup.nsis.zip.sig
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
 
   linux:
     name: Linux bundle
+    needs: preflight
     runs-on: ubuntu-22.04
     environment: release
     env:
@@ -169,7 +210,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -185,7 +227,14 @@ jobs:
 
       - run: npm ci
       - run: cargo install tauri-cli --version 2.11.4 --locked
-      - run: npm run tauri:build
+      - name: Linux Tauri bundle
+        shell: bash
+        run: |
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::error::The release environment needs an updater signing key."
+            exit 1
+          fi
+          npm run tauri:build
 
       - name: Generate package checksums
         run: |
@@ -197,80 +246,76 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: 900notes-linux-unsigned
+          name: 900notes-linux
+          if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
-            src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz
-            src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz.sig
+            src-tauri/target/release/bundle/appimage/*.AppImage.sig
             src-tauri/target/release/bundle/SHA256SUMS
 
   publish:
     name: Publish release with update manifest
     runs-on: ubuntu-latest
     environment: release
-    needs: [macos, windows, linux]
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: [preflight, macos, windows, linux]
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
 
-      - name: Generate latest.json update manifest
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: Prepare and verify release assets
+        shell: bash
         run: |
-          if ! find artifacts -name '*.sig' | grep -q .; then
-            echo "No update signatures found (TAURI_SIGNING_PRIVATE_KEY not set); skipping latest.json"
-            exit 0
-          fi
+          node scripts/prepare-release-assets.mjs artifacts "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" release-assets
+          cd release-assets
+          sha256sum --strict -c SHA256SUMS
 
-          VERSION="${TAG#v}"
-          MAC_SIG=$(find artifacts -name '*.app.tar.gz.sig' | head -1 | xargs -r cat | head -1)
-          WIN_SIG=$(find artifacts -name '*-setup.nsis.zip.sig' | head -1 | xargs -r cat | head -1)
-          LINUX_SIG=$(find artifacts -name '*.AppImage.tar.gz.sig' | head -1 | xargs -r cat | head -1)
-          REPO="https://github.com/${{ github.repository }}/releases/download/${TAG}"
-
-          cat > latest.json <<EOF
-          {
-            "version": "${VERSION}",
-            "notes": "900Notes ${VERSION}",
-            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "platforms": {
-              "darwin-aarch64": {
-                "signature": "${MAC_SIG}",
-                "url": "${REPO}/900Notes_${VERSION}_aarch64.app.tar.gz"
-              },
-              "windows-x86_64": {
-                "signature": "${WIN_SIG}",
-                "url": "${REPO}/900Notes_${VERSION}_x64-setup.nsis.zip"
-              },
-              "linux-x86_64": {
-                "signature": "${LINUX_SIG}",
-                "url": "${REPO}/900Notes_${VERSION}_amd64.AppImage.tar.gz"
-              }
-            }
+      - name: Upload, verify, and publish the draft
+        shell: bash
+        env:
+          BUILD_SHA: ${{ needs.preflight.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify_tag() {
+            local tag_sha
+            tag_sha=$(git ls-remote --exit-code origin "$GITHUB_REF" "${GITHUB_REF}^{}" |
+              awk -v ref="$GITHUB_REF" '
+                $2 == ref { direct = $1 }
+                $2 == ref "^{}" { peeled = $1 }
+                END { print (peeled == "" ? direct : peeled) }
+              ')
+            if [[ "$tag_sha" != "$BUILD_SHA" ]]; then
+              echo "::error::The release tag no longer points to the validated source commit."
+              exit 1
+            fi
           }
-          EOF
-          cat latest.json
 
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/**/*.dmg
-            artifacts/**/*.exe
-            artifacts/**/*.msi
-            artifacts/**/*.AppImage
-            artifacts/**/*.deb
-            artifacts/**/*.rpm
-            artifacts/**/SHA256SUMS
-            artifacts/**/*.app.tar.gz
-            artifacts/**/*.app.tar.gz.sig
-            artifacts/**/*-setup.nsis.zip
-            artifacts/**/*-setup.nsis.zip.sig
-            artifacts/**/*.AppImage.tar.gz
-            artifacts/**/*.AppImage.tar.gz.sig
-            latest.json
-          generate_release_notes: true
+          verify_tag
+          gh release create "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --generate-notes
+          release_path="repos/$GITHUB_REPOSITORY/releases"
+          draft_id=$(gh api --paginate --slurp "$release_path?per_page=100" |
+            jq -er --arg tag "$GITHUB_REF_NAME" '
+              [.[][] | select(.tag_name == $tag)] |
+              if length == 1 and .[0].draft == true then .[0].id else error("Expected one matching draft release") end
+            ')
+          gh api --paginate --slurp "$release_path/$draft_id/assets?per_page=100" |
+            jq 'add' > uploaded-assets.json
+          node scripts/verify-release-upload.mjs release-assets uploaded-assets.json
+
+          verify_tag
+          gh api --method PATCH "$release_path/$draft_id" -F draft=false --jq .html_url
