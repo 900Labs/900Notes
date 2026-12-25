@@ -12,6 +12,20 @@ This document tracks the build → review cycle for each post-MVP sprint. No spr
 
 ---
 
+## PDF and linked assets follow-up
+
+**Date** 2026-12-25
+
+- Page and workspace PDF export now shape multilingual text locally and embed subset fonts. The macOS PDFKit viewer found all four terms that failed in the original sample. Copying an entire mixed-direction line can still reorder text in PDFKit.
+- Notion and Obsidian imports store linked local files as page attachments. Imported images appear beside their source text. The importer reports missing and ambiguous paths and rolls back a page if a database write fails.
+- The implementation at `c8ff2e4d` passed 83 Rust tests, 28 frontend tests, Clippy, type checking, and both frontend builds.
+- The Apple Silicon DMG passed a fresh offline launch and replacement of the prior test build. The replacement preserved a synthetic multilingual note.
+- The Debian 12 ARM64 DEB passed a clean offline install, launch, note editing, and PDF export through the native save dialog. The installed app also imported a synthetic Obsidian vault. Both saved attachment records matched their source files byte for byte.
+- The builds use the release-preflight Tauri dependency pins. The macOS rehearsal uses a separate app identity and ad hoc signing.
+- A Windows test environment was unavailable. The staged updater rehearsal remains open.
+
+---
+
 ## Desktop workflow follow-up
 
 **Date** 2026-12-09

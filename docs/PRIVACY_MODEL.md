@@ -197,8 +197,10 @@ Only when the user explicitly takes action:
 | serde / serde_json | Serialization | No |
 | uuid | ID generation | No |
 | chrono | Timestamps | No |
+| Parley and Krilla | PDF layout and rendering | No |
+| cap-std | File access inside an import directory | No |
 
-PDF export is implemented by a small built-in text PDF writer in `src-tauri/src/services/pdf.rs`; it does not require a third-party PDF crate.
+PDF export runs locally in `src-tauri/src/services/pdf.rs` with [bundled fonts](../src-tauri/assets/pdf-fonts/README.md). Notion and Obsidian import reads linked local assets from the directory selected for import and stores copies in the workspace.
 
 **No analytics SDKs. No advertising SDKs. No tracking libraries.**
 
