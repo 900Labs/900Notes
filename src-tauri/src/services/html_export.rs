@@ -30,6 +30,11 @@ fn escape_html(s: &str) -> String {
 /// payload when opened outside the app's strict CSP. Fragment links and
 /// scheme-less relative URLs are allowed.
 fn safe_href(url: &str) -> &str {
+    // Browsers discard certain ASCII controls while interpreting URLs. Reject
+    // them before trimming or checking the scheme, as the editor does.
+    if url.bytes().any(|byte| byte <= 0x1f || byte == 0x7f) {
+        return "";
+    }
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return "";
@@ -382,7 +387,21 @@ mod tests {
         assert_eq!(safe_href("tel:+18005550100"), "tel:+18005550100");
         assert_eq!(safe_href("#section"), "#section");
         assert_eq!(safe_href("/relative/path"), "/relative/path");
+        assert_eq!(
+            safe_href("  HTTPS://example.com/a  "),
+            "HTTPS://example.com/a"
+        );
+        assert_eq!(safe_href("/relative/a:b"), "/relative/a:b");
         assert_eq!(safe_href(""), "");
+    }
+
+    #[test]
+    fn safe_href_rejects_ascii_controls_and_unsupported_schemes() {
+        for control in ['\0', '\t', '\n', '\r', '\u{1f}', '\u{7f}'] {
+            assert_eq!(safe_href(&format!("https://example.com/{control}path")), "");
+            assert_eq!(safe_href(&format!("{control}https://example.com")), "");
+        }
+        assert_eq!(safe_href("custom:example"), "");
     }
 
     #[test]
@@ -392,6 +411,20 @@ mod tests {
         assert_eq!(safe_href("  javascript:alert(1)"), "");
         assert_eq!(safe_href("data:text/html,<script>"), "");
         assert_eq!(safe_href("vbscript:msgbox"), "");
+    }
+
+    #[test]
+    fn link_mark_strips_href_with_controls_on_export() {
+        let doc = serde_json::json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{
+                "type": "text", "text": "link", "marks": [{
+                    "type": "link", "attrs": {"href": "https://example.com/\tpath"}
+                }]
+            }]}]
+        });
+        let html = prosemirror_to_html(&doc.to_string());
+        assert!(html.contains("href=\"\""));
     }
 
     #[test]

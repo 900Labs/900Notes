@@ -83,10 +83,11 @@ Following the 900Word pattern:
 ## Encryption
 
 - **AES-256-GCM** encryption for the database at rest
-- Key derivation: iterative SHA-256 with 100,000 iterations and per-encryption salt
+- Argon2id derives keys for new snapshots. The reader also supports the historical SHA-256 derivation.
 - Salt and nonce generated with CSPRNG (`getrandom`)
 - On startup with encryption enabled, an in-memory placeholder DB is used until the user unlocks with their passphrase
-- On app shutdown (`ExitRequested`), the plaintext DB is re-encrypted and deleted
+- Snapshot writes first publish a single recovery file containing matching ciphertext and metadata. The app removes it after saving the separate files used by earlier builds.
+- On app shutdown (`ExitRequested`), the app commits the encrypted snapshot before removing the plaintext database.
 - The passphrase is stored in `AppState` as `Mutex<Option<String>>` for the duration of the session
 - Encrypted share bundles and workspace export/import also use AES-256-GCM
 

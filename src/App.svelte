@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte'
   import { listen, type UnlistenFn } from '@tauri-apps/api/event'
   import { getCurrentWindow } from '@tauri-apps/api/window'
+  import { message } from '@tauri-apps/plugin-dialog'
   import Sidebar from './components/sidebar/Sidebar.svelte'
   import AppMenuBar from './components/AppMenuBar.svelte'
   import HomeDashboard from './components/HomeDashboard.svelte'
@@ -19,6 +20,7 @@
   import { t, locale, setLocale } from './i18n'
   import * as api from './lib/api'
   import { CloseCoordinator } from './lib/close-coordinator'
+  import { saveBytes } from './lib/native-save'
 
   let showCommandPalette = $state(false)
   let showTemplatePicker = $state(false)
@@ -35,6 +37,7 @@
   let unlockPassphrase = $state('')
   let unlockError = $state<string | null>(null)
   let isUnlocking = $state(false)
+  let recoveryRequired = $state(false)
   let editorView = $state<{ scrollToHeading: (pos: number) => void } | null>(null)
 
   let savedCallback: ((e: KeyboardEvent) => void) | null = null
@@ -106,20 +109,26 @@
     installShortcuts()
   })
 
-  async function handleUnlock() {
+  async function handleUnlock(recoverSnapshot = false) {
+    if (isUnlocking || !unlockPassphrase) return
     unlockError = null
     isUnlocking = true
     try {
-      const result = await encryptionStore.unlock(unlockPassphrase)
+      const result = await encryptionStore.unlock(unlockPassphrase, recoverSnapshot)
       if (result) {
         unlockPassphrase = ''
+        recoveryRequired = false
         await loadAppData()
         installShortcuts()
       } else {
         unlockError = 'Invalid passphrase'
       }
     } catch (e) {
-      unlockError = String(e)
+      if (String(e) === 'RECOVERY_REQUIRED') {
+        recoveryRequired = true
+      } else {
+        unlockError = String(e)
+      }
     } finally {
       isUnlocking = false
     }
@@ -325,17 +334,19 @@
         showOutline = !showOutline
         break
       case 'toggleGraph':
+        if (!showGraph) await pageStore.flushPendingEdits?.()
         graphFocusPageId = null
         showGraph = !showGraph
         break
       case 'openLocalGraph':
         if (pageStore.currentPage) {
+          await pageStore.flushPendingEdits?.()
           graphFocusPageId = pageStore.currentPage.id
           showGraph = true
         }
         break
       case 'closeGraph':
-        showGraph = !showGraph
+        showGraph = false
         graphFocusPageId = null
         break
       case 'toggleSmartFolders':
@@ -372,30 +383,21 @@
         }
         break
       }
-      case 'exportPagePdf': {
-        if (pageStore.currentPage) {
-          await pageStore.flushPendingEdits?.()
-          const bytes = await api.exportPagePdf(pageStore.currentPage.id)
-          const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })
-          const url = URL.createObjectURL(blob)
-          const a = document.createElement('a')
-          a.href = url
-          a.download = `${pageStore.currentPage.title || 'untitled'}.pdf`
-          a.click()
-          URL.revokeObjectURL(url)
-        }
-        break
-      }
+      case 'exportPagePdf':
       case 'exportWorkspacePdf': {
-        await pageStore.flushPendingEdits?.()
-        const bytes = await api.exportWorkspacePdf()
-        const blob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = '900notes-workspace.pdf'
-        a.click()
-        URL.revokeObjectURL(url)
+        const page = pageStore.currentPage
+        if (action === 'exportPagePdf' && !page) break
+
+        try {
+          await pageStore.flushPendingEdits?.()
+          if (action === 'exportPagePdf' && page) {
+            await saveBytes(`${page.title || 'untitled'}.pdf`, await api.exportPagePdf(page.id))
+          } else {
+            await saveBytes('900notes-workspace.pdf', await api.exportWorkspacePdf())
+          }
+        } catch (error) {
+          await message(String(error), { title: $t('pdf.exportFailed'), kind: 'error' })
+        }
         break
       }
     }
@@ -425,6 +427,14 @@
           {unlockError}
         </div>
       {/if}
+      {#if recoveryRequired}
+        <div class="rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200">
+          <p>{$t('security.recoveryRequired')}</p>
+          <button type="button" class="mt-3 w-full rounded-lg border border-amber-700 px-3 py-2 font-medium" disabled={isUnlocking || !unlockPassphrase} onclick={() => handleUnlock(true)}>
+            {$t('security.openOlderSnapshot')}
+          </button>
+        </div>
+      {/if}
       <div class="space-y-4">
         <input
           type="password"
@@ -436,7 +446,7 @@
         />
         <button
           type="button"
-          onclick={handleUnlock}
+          onclick={() => handleUnlock()}
           disabled={isUnlocking || !unlockPassphrase}
           class="w-full rounded-lg bg-accent hover:bg-accent-dark disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 text-white font-medium transition-colors"
         >
@@ -456,6 +466,13 @@
 
   <main id="main-content" class="flex-1 flex flex-col overflow-hidden min-w-0" aria-label="{$t('a11y.mainContent')}">
     <AppMenuBar currentPage={pageStore.currentPage} onAction={handleCommandAction} />
+
+    {#if encryptionStore.recoveryPath}
+      <div role="status" class="bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-200">
+        <p>{$t('security.recoveryPreserved')}</p>
+        <p class="mt-1 break-all font-mono" dir="ltr">{encryptionStore.recoveryPath}</p>
+      </div>
+    {/if}
 
     {#if showGraph}
       <GraphView

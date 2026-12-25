@@ -41,18 +41,27 @@
       : Boolean(title.trim() || body.trim()),
   )
 
+  let dialogElement: HTMLDivElement
+
   onMount(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
     captureMode = initialMode
     if (initialMode === 'web' && !tags.trim()) {
       tags = 'web'
     }
-    setTimeout(() => {
+    const focusTimer = setTimeout(() => {
       if (initialMode === 'web') {
         sourceInput?.focus()
       } else {
         titleInput?.focus()
       }
     }, 0)
+    return () => {
+      clearTimeout(focusTimer)
+      if (previouslyFocused?.isConnected && (dialogElement?.contains(document.activeElement) || document.activeElement === document.body)) {
+        previouslyFocused.focus()
+      }
+    }
   })
 
   function normalizeSourceUrl(value: string): string {
@@ -123,6 +132,8 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    e.stopPropagation()
+    if (e.isComposing || e.key === 'Process') return
     if (e.key === 'Escape') {
       e.preventDefault()
       onClose()
@@ -134,18 +145,16 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
 <div
   class="fixed inset-0 z-50 bg-black/30 flex items-start justify-center pt-[12vh]"
   onclick={onClose}
-  onkeydown={(e) => { if (e.key === 'Escape') onClose() }}
   role="presentation"
 >
   <div
     class="w-full max-w-xl overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-2xl"
     onclick={(e) => e.stopPropagation()}
-    onkeydown={(e) => e.stopPropagation()}
+    onkeydown={handleKeydown}
+    bind:this={dialogElement}
     role="dialog"
     aria-modal="true"
     aria-label={isWebCapture ? $t('quickCapture.webMode') : $t('command.quickCapture')}

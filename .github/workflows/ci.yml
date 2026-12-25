@@ -97,3 +97,86 @@ jobs:
       - run: npm run check
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: cargo build --manifest-path src-tauri/Cargo.toml
+
+  windows-installer:
+    name: Windows ${{ matrix.installer }} install
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        installer: [nsis, msi]
+    env:
+      INSTALLER_FORMAT: ${{ matrix.installer }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+
+      - name: Build the unsigned installer
+        shell: pwsh
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP 'tauri-unsigned.json'
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content $config
+          npm exec --yes --package '@tauri-apps/cli@2.11.4' -- tauri build --ci --bundles $env:INSTALLER_FORMAT --config $config
+
+      - name: Install and launch the packaged app
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $kind = $env:INSTALLER_FORMAT
+          $bundle = 'src-tauri/target/release/bundle'
+          $workspace = Join-Path $env:APPDATA 'com.ninelabs.notes'
+          $database = Join-Path $workspace '900notes.db'
+          $installDir = Join-Path $env:RUNNER_TEMP "900notes-$kind"
+          $msiLog = Join-Path $env:RUNNER_TEMP '900notes-msi.log'
+
+          if (Test-Path $workspace) { throw 'Expected a fresh Windows workspace' }
+          if ($kind -eq 'nsis') {
+            $installer = Get-Item "$bundle/nsis/*-setup.exe"
+            $setup = Start-Process $installer.FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          } else {
+            $installer = Get-Item "$bundle/msi/*.msi"
+            $arguments = "/i `"$($installer.FullName)`" /quiet /norestart INSTALLDIR=`"$installDir`" /l*v `"$msiLog`""
+            $setup = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+          }
+          if ($setup.ExitCode -ne 0) {
+            if ($kind -eq 'msi') { Get-Content $msiLog -Tail 100 -ErrorAction SilentlyContinue }
+            throw "$kind setup exited with code $($setup.ExitCode)"
+          }
+
+          $executable = Join-Path $installDir 'notes.exe'
+          $expectedLicenses = (Get-ChildItem 'src-tauri/assets/pdf-fonts/*-OFL.txt').Name
+          $licenses = @(Get-ChildItem $installDir -Filter '*-OFL.txt' -Recurse).Name
+          $missingLicenses = @($expectedLicenses | Where-Object { $_ -notin $licenses })
+          if (-not (Test-Path $executable) -or $missingLicenses.Count -gt 0) {
+            if ($kind -eq 'msi') { Select-String -Path $msiLog -Pattern 'INSTALLDIR|ARPINSTALLLOCATION' }
+            throw "$kind install at $installDir is missing the app or font notices ($($missingLicenses -join ', '))"
+          }
+
+          $app = Start-Process $executable -PassThru
+          try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+              $app.Refresh()
+              if ($app.HasExited) { throw "$kind app exited with code $($app.ExitCode)" }
+              if ($app.MainWindowTitle -eq '900Notes' -and (Test-Path $database)) {
+                $ready = $true
+                break
+              }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw "$kind app did not open a window and initialize a workspace" }
+          } finally {
+            if (-not $app.HasExited) {
+              if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id -Force }
+              $app.WaitForExit()
+            }
+          }
+
+          python -c "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); assert db.execute('PRAGMA integrity_check').fetchone() == ('ok',); db.execute('SELECT id FROM pages LIMIT 1').fetchall()" $database
+          if ($LASTEXITCODE -ne 0) { throw "$kind app did not create a valid SQLite workspace" }
+          Write-Host "$kind installer opened 900Notes and initialized a valid workspace"

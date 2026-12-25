@@ -33,11 +33,18 @@
   let updateStatus = $state<UpdateStatus>({ state: 'idle' })
   let pendingUpdate = $state<PendingUpdate | null>(null)
 
-  onMount(async () => {
-    try {
-      appVersion = await getVersion()
-    } catch {
+  let dialogElement: HTMLDivElement
+
+  onMount(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    dialogElement.focus()
+    void getVersion().then((version) => { appVersion = version }).catch(() => {
       // Browser preview does not expose Tauri application metadata.
+    })
+    return () => {
+      if (previouslyFocused?.isConnected && (dialogElement?.contains(document.activeElement) || document.activeElement === document.body)) {
+        previouslyFocused.focus()
+      }
     }
   })
 
@@ -142,6 +149,8 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    e.stopPropagation()
+    if (e.isComposing || e.key === 'Process') return
     if (e.key === 'Escape') {
       e.preventDefault()
       onClose()
@@ -333,18 +342,16 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
 <div
   class="fixed inset-0 z-50 bg-black/30 flex items-center justify-center"
   onclick={onClose}
-  onkeydown={(e) => { if (e.key === 'Escape') onClose() }}
   role="presentation"
 >
   <div
     class="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] overflow-hidden border border-gray-200 dark:border-gray-700 flex"
     onclick={(e) => e.stopPropagation()}
-    onkeydown={(e) => e.stopPropagation()}
+    onkeydown={handleKeydown}
+    bind:this={dialogElement}
     role="dialog"
     aria-modal="true"
     aria-label="{$t('settings.title')}"

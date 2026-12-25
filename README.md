@@ -73,7 +73,13 @@ Each workspace uses a local SQLite database in the operating system's applicatio
 
 900Notes does not send telemetry. Network access occurs only when the user starts a local sync session or uses an explicit capture or sharing feature. See [SECURITY.md](SECURITY.md), [docs/PRIVACY_MODEL.md](docs/PRIVACY_MODEL.md), and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the boundaries.
 
-Encryption protects a workspace at rest after a clean shutdown. While the app is unlocked it uses a temporary plaintext database. If the app or computer stops unexpectedly, that recovery copy is retained so newer notes are not overwritten. It is removed after the next successful unlock and clean shutdown.
+Encryption protects a workspace at rest after a clean shutdown. While the app is unlocked it uses a temporary plaintext database. After an interruption, if 900Notes cannot verify the database, it asks before opening an older encrypted snapshot. That choice saves the interrupted files in a local recovery folder. The folder can contain unencrypted notes and stays on disk until you remove it.
+
+## Import and export
+
+Use Settings → Data to select an unzipped Notion Markdown export or an Obsidian vault. Linked local files are copied into the workspace. Imported images appear beside their source text, and other files can be saved using the attachment buttons on the page.
+
+Use Export as PDF for a page or Export Workspace as PDF for the full workspace. Both work offline with embedded fonts for Latin, Arabic, Devanagari, Bengali, and Ethiopic text.
 
 ## Backups
 

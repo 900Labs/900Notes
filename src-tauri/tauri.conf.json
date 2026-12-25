@@ -29,6 +29,7 @@
     "active": true,
     "targets": "all",
     "createUpdaterArtifacts": true,
+    "resources": ["assets/pdf-fonts/*-OFL.txt"],
     "macOS": {
       "signingIdentity": "-"
     },

@@ -12,6 +12,35 @@ This document tracks the build → review cycle for each post-MVP sprint. No spr
 
 ---
 
+## PDF and linked assets follow-up
+
+**Date** 2026-12-25
+
+- Page and workspace PDF export now shape multilingual text locally and embed subset fonts. The macOS PDFKit viewer found all four terms that failed in the original sample. Copying an entire mixed-direction line can still reorder text in PDFKit.
+- Notion and Obsidian imports store linked local files as page attachments. Imported images appear beside their source text. The importer reports missing and ambiguous paths and rolls back a page if a database write fails.
+- The implementation at `c8ff2e4d` passed 83 Rust tests, 28 frontend tests, Clippy, type checking, and both frontend builds.
+- The Apple Silicon DMG passed a fresh offline launch and replacement of the prior test build. The replacement preserved a synthetic multilingual note.
+- The Debian 12 ARM64 DEB passed a clean offline install, launch, note editing, and PDF export through the native save dialog. The installed app also imported a synthetic Obsidian vault. Both saved attachment records matched their source files byte for byte.
+- The builds use the release-preflight Tauri dependency pins. The macOS rehearsal uses a separate app identity and ad hoc signing.
+- A Windows test environment was unavailable. The staged updater rehearsal remains open.
+
+---
+
+## Desktop workflow follow-up
+
+**Date** 2026-12-09
+
+- The editor owns one ProseMirror view per page and revision. Entering the graph first saves pending edits.
+- The command palette supports Arrow Up, Arrow Down, Enter, and Escape from its input, including focus restoration on dismissal. Search, template, capture, and settings dialogs handle their own keys.
+- Pasted and dropped images reopen from the stored attachment. Notion and Obsidian Markdown imports retain text around multiple lists and discover notes in nested directories.
+- Verification on the implementation commit `4edc54c` passed 28 frontend tests, 75 Rust tests, type checking, Clippy, and the desktop and mobile frontend builds.
+- A network-isolated native rehearsal passed 18 initial and seven restart checks on Apple Silicon macOS and Linux ARM64. It covered the editor, keyboard navigation, search, images, imports, and encrypted backup and restore.
+- The rehearsal used synthetic data and a debug test harness. Packaged installation, upgrades, and a native Windows walkthrough remain unverified.
+- Import now retains Markdown text across list sections. It still leaves Markdown links and image references as text and skips linked asset files.
+- PDFKit displayed incorrect glyphs for accented Latin, Hindi, and Arabic text in an exported sample. This needs a separate PDF export fix.
+
+---
+
 ## Sprint 1: Navigation & Structure
 
 **Status**: ✅ PASSED

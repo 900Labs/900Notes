@@ -75,8 +75,9 @@ This document formalizes the security posture, identifies threats, and describes
 - AES-256-GCM database encryption (Sprint 14). Passphrase not stored.
 - Without passphrase, encrypted `.enc` file is indistinguishable from random bytes.
 - Keys are derived with the memory-hard Argon2id KDF (64 MiB / 3 passes), replacing the earlier iterative SHA-256 scheme. Encrypted snapshots store a `version` so legacy data written with the SHA-256 KDF can still be read and is transparently upgraded on the next `change_passphrase`.
-- The live plaintext recovery file left after a crash is authenticated with an HMAC sidecar bound to the passphrase and the encrypted snapshot. On unlock, a recovery file that fails this check (e.g. swapped into the app data dir by a local attacker) is discarded and re-derived from the authoritative snapshot instead of being trusted.
-- **Residual risk**: WAL/SHM files are not encrypted while the database is in use. Plain DB exists while unlocked. Mid-session crash recovery now rolls back to the last encrypted snapshot rather than trusting an unverifiable plaintext file.
+- A snapshot write first publishes the ciphertext and its metadata together in a recovery file. The workspace stays locked if the write is interrupted, and unlock uses the committed recovery file when present.
+- An HMAC sidecar binds the live plaintext database to the passphrase and the encrypted snapshot. If the integrity check fails or SQLite journals remain, 900Notes asks before opening the older snapshot and preserves the interrupted files in a local recovery folder.
+- **Residual risk**: The live database and its SQLite journals are plaintext while unlocked. After an interruption, preserved recovery files can also contain plaintext and remain on disk until the user removes them.
 
 **Severity**: HIGH (without encryption) → MEDIUM (with encryption)
 

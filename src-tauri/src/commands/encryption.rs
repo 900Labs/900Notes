@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use tauri::{AppHandle, Manager, State};
 
-use crate::services::encryption::EncryptionService;
+use crate::services::encryption::{EncryptionService, PreparedUnlock};
 use crate::AppState;
 use std::sync::atomic::Ordering;
 
@@ -22,74 +22,60 @@ pub fn is_encryption_enabled(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn enable_encryption(
-    passphrase: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub fn enable_encryption(passphrase: String, state: State<'_, AppState>) -> Result<(), String> {
     crate::services::encryption::validate_passphrase(&passphrase)?;
-    let service = get_encryption_service(&app)?;
-    let db_path = state
-        .active_db_path
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+    let db_path = state.active_db_path.lock().map_err(|e| e.to_string())?;
+    let service = EncryptionService::new(&db_path);
 
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut cached_passphrase = state.passphrase.lock().map_err(|e| e.to_string())?;
     db.checkpoint().map_err(|e| e.to_string())?;
-    drop(db);
 
-    service.enable_encryption(&passphrase, &db_path)?;
+    let commit = service.enable_encryption(&passphrase, &db_path)?;
     // The live plaintext now reflects a state we authored; bind it to the
     // snapshot so a later unlock can tell it apart from a swapped file.
     let _ = service.write_integrity_tag(&passphrase, &db_path);
 
-    *state.passphrase.lock().map_err(|e| e.to_string())? = Some(passphrase);
+    *cached_passphrase = Some(passphrase);
     state.workspace_locked.store(false, Ordering::Release);
 
-    Ok(())
+    commit.confirm_durable("Encryption is enabled for this session.")
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlockResult {
+    unlocked: bool,
+    recovery_path: Option<String>,
 }
 
 #[tauri::command]
 pub fn unlock_database(
     passphrase: String,
-    app: AppHandle,
+    recover_snapshot: Option<bool>,
     state: State<'_, AppState>,
-) -> Result<bool, String> {
-    let service = get_encryption_service(&app)?;
-    if !service.is_encrypted() {
-        return Ok(false);
-    }
+) -> Result<UnlockResult, String> {
+    let db_path = state.active_db_path.lock().map_err(|e| e.to_string())?;
+    let service = EncryptionService::new(&db_path);
 
-    let db_path = state
-        .active_db_path
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+    let recovery_path =
+        match service.prepare_unlock(&passphrase, recover_snapshot.unwrap_or(false))? {
+            PreparedUnlock::InvalidPassphrase => {
+                return Ok(UnlockResult {
+                    unlocked: false,
+                    recovery_path: None,
+                });
+            }
+            PreparedUnlock::RecoveryRequired => return Err("RECOVERY_REQUIRED".to_string()),
+            PreparedUnlock::Ready { recovery_path } => {
+                recovery_path.map(|path| path.display().to_string())
+            }
+        };
 
-    // A plaintext database left by an interrupted session may be newer than the
-    // encrypted snapshot. Validate the passphrase against the snapshot first,
-    // then authenticate the leftover plaintext against an HMAC sidecar bound to
-    // that snapshot before trusting it. A file swapped into the app data
-    // directory by a local attacker fails this check and is discarded.
-    if db_path.exists() {
-        if !service.verify_passphrase(&passphrase)? {
-            return Ok(false);
-        }
-        if !service.verify_integrity_tag(&passphrase, &db_path)? {
-            // The recovery file is missing, stale, or tampered. Fall back to the
-            // authoritative snapshot rather than opening an untrusted file.
-            eprintln!(
-                "Encryption integrity check failed for recovery DB; re-deriving from snapshot."
-            );
-            service.decrypt_to_path(&passphrase, &db_path)?;
-        }
-    } else {
-        service.decrypt_to_path(&passphrase, &db_path)?;
-    }
-
-    let database =
-        crate::db::Database::open(&db_path).map_err(|e| format!("Open decrypted DB: {e}"))?;
+    let database = crate::db::Database::open(&db_path).map_err(|e| match &recovery_path {
+        Some(path) => format!("Open decrypted DB: {e}. Preserved files: {path}"),
+        None => format!("Open decrypted DB: {e}"),
+    })?;
 
     *state.db.lock().map_err(|e| e.to_string())? = database;
     *state.passphrase.lock().map_err(|e| e.to_string())? = Some(passphrase.clone());
@@ -103,67 +89,58 @@ pub fn unlock_database(
         eprintln!("Failed to start web clipper server after unlock: {error}");
     }
 
-    Ok(true)
+    Ok(UnlockResult {
+        unlocked: true,
+        recovery_path,
+    })
 }
 
 #[tauri::command]
-pub fn disable_encryption(
-    passphrase: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let service = get_encryption_service(&app)?;
-    let db_path = state
-        .active_db_path
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+pub fn disable_encryption(passphrase: String, state: State<'_, AppState>) -> Result<(), String> {
+    let db_path = state.active_db_path.lock().map_err(|e| e.to_string())?;
+    let service = EncryptionService::new(&db_path);
 
-    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut cached_passphrase = state.passphrase.lock().map_err(|e| e.to_string())?;
     db.checkpoint().map_err(|e| e.to_string())?;
-    drop(db);
 
-    service.disable_encryption(&passphrase, &db_path)?;
+    let commit = service.disable_encryption(&passphrase, &db_path)?;
+    *cached_passphrase = None;
 
     let database =
         crate::db::Database::open(&db_path).map_err(|e| format!("Open plain DB: {e}"))?;
-    *state.db.lock().map_err(|e| e.to_string())? = database;
-    *state.passphrase.lock().map_err(|e| e.to_string())? = None;
+    *db = database;
+    drop(db);
     state.workspace_locked.store(false, Ordering::Release);
 
     if let Err(error) = crate::start_web_clipper(&state) {
         eprintln!("Failed to start web clipper server after disabling encryption: {error}");
     }
 
-    Ok(())
+    commit.confirm_durable("Encryption is disabled for this session.")
 }
 
 #[tauri::command]
 pub fn change_passphrase(
     old_passphrase: String,
     new_passphrase: String,
-    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let service = get_encryption_service(&app)?;
-    let db_path = state
-        .active_db_path
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+    let db_path = state.active_db_path.lock().map_err(|e| e.to_string())?;
+    let service = EncryptionService::new(&db_path);
 
     crate::services::encryption::validate_passphrase(&new_passphrase)?;
 
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    let mut cached_passphrase = state.passphrase.lock().map_err(|e| e.to_string())?;
     db.checkpoint().map_err(|e| e.to_string())?;
-    drop(db);
 
-    service.change_passphrase(&old_passphrase, &new_passphrase, &db_path)?;
+    let commit = service.change_passphrase(&old_passphrase, &new_passphrase, &db_path)?;
     // Re-bind the integrity sidecar to the freshly written snapshot.
     let _ = service.write_integrity_tag(&new_passphrase, &db_path);
-    *state.passphrase.lock().map_err(|e| e.to_string())? = Some(new_passphrase);
+    *cached_passphrase = Some(new_passphrase);
 
-    Ok(())
+    commit.confirm_durable("The new passphrase is active for this session.")
 }
 
 #[tauri::command]

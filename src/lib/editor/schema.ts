@@ -8,7 +8,10 @@ import { Schema } from 'prosemirror-model'
  * links and scheme-less relative URLs are preserved.
  */
 export function sanitizeHref(href: string): string {
-  const trimmed = (href ?? '').trim()
+  // Browsers discard certain ASCII controls when interpreting URLs. Reject
+  // them before trimming or checking the scheme so both views agree.
+  if (typeof href !== 'string' || /[\x00-\x1f\x7f]/.test(href)) return ''
+  const trimmed = href.trim()
   if (!trimmed) return ''
   const colon = trimmed.indexOf(':')
   if (colon > 0) {
