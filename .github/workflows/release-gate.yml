@@ -2,12 +2,46 @@ name: Release Gate
 
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Optional branch, tag, or commit to preview
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        description: Optional branch, tag, or commit to preview
+        required: false
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check:version
+
   macos-release-gate:
+    needs: preflight
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -40,7 +74,7 @@ jobs:
         run: npm audit --audit-level=moderate
 
       - name: macOS Tauri bundle
-        run: npm run tauri:build
+        run: npm run tauri:build -- --config src-tauri/tauri.unsigned.conf.json
 
       - name: Generate DMG checksum
         run: shasum -a 256 src-tauri/target/release/bundle/dmg/*.dmg | tee src-tauri/target/release/bundle/dmg/SHA256SUMS
@@ -49,11 +83,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: 900notes-macos-release-gate
+          if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/dmg/SHA256SUMS
 
   windows-linux-bundles:
+    needs: preflight
     name: ${{ matrix.label }} unsigned bundle
     runs-on: ${{ matrix.os }}
     strategy:
@@ -66,6 +102,9 @@ jobs:
             label: Linux
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -82,10 +121,11 @@ jobs:
       - run: cargo install tauri-cli --version 2.11.4 --locked
       - run: npm test
       - run: npm run check
-      - run: npm run tauri:build
+      - run: npm run tauri:build -- --config src-tauri/tauri.unsigned.conf.json
 
       - name: Upload unsigned packages
         uses: actions/upload-artifact@v4
         with:
           name: 900notes-${{ runner.os }}-unsigned
+          if-no-files-found: error
           path: src-tauri/target/release/bundle/**
