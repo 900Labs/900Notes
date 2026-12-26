@@ -19,7 +19,7 @@ const assets = {
   '900notes-linux/deb/900Notes_1.2.3_amd64.deb': 'deb',
   '900notes-linux/rpm/900Notes-1.2.3-1.x86_64.rpm': 'rpm',
 };
-const payloads = Object.keys(assets).filter(name => /(?:\.app\.tar\.gz|-setup\.exe|\.AppImage)$/.test(name));
+const payloads = Object.keys(assets).filter(name => /(?:\.app\.tar\.gz|-setup\.exe|\.AppImage|\.deb|\.rpm)$/.test(name));
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'release-assets-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -28,7 +28,7 @@ async function fixture(t) {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   }
-  for (const name of payloads) await writeFile(path.join(root, 'artifacts', `${name}.sig`), 'c2lnbmF0dXJl\n');
+  for (const name of payloads) await writeFile(path.join(root, 'artifacts', `${name}.sig`), `${Buffer.from(name).toString('base64')}\n`);
   return { root, artifacts: path.join(root, 'artifacts'), output: path.join(root, 'out') };
 }
 async function run(f) { return exec(process.execPath, [script, f.artifacts, 'owner/repo', 'v1.2.3', f.output]); }
@@ -41,13 +41,13 @@ test('stages updater payloads, installers, signatures, manifest and checksums', 
   const f = await fixture(t);
   await run(f);
   const names = await readdir(f.output);
-  assert.equal(names.length, 12);
+  assert.equal(names.length, 14);
   const latest = JSON.parse(await readFile(path.join(f.output, 'latest.json'), 'utf8'));
   assert.equal(latest.version, '1.2.3');
   assert.equal(latest.notes, '900Notes 1.2.3');
-  assert.deepEqual(Object.keys(latest.platforms), ['darwin-aarch64', 'windows-x86_64', 'linux-x86_64']);
+  assert.deepEqual(Object.keys(latest.platforms), ['darwin-aarch64', 'windows-x86_64', 'linux-x86_64', 'linux-x86_64-deb', 'linux-x86_64-rpm']);
   for (const [i, platform] of Object.values(latest.platforms).entries()) {
-    assert.equal(platform.signature, 'c2lnbmF0dXJl');
+    assert.equal(platform.signature, Buffer.from(payloads[i]).toString('base64'));
     const stagedName = path.basename(payloads[i]).replace(/[^A-Za-z0-9._-]/g, '-');
     assert.equal(platform.url, `https://github.com/owner/repo/releases/download/v1.2.3/${stagedName}`);
     assert.equal((await readFile(path.join(f.output, `${stagedName}.sig`), 'utf8')).trim(), platform.signature);
@@ -75,6 +75,14 @@ test('rejects missing, empty, multiline, and invalid signatures', async t => {
     const file = path.join(f.artifacts, `${payloads[0]}.sig`);
     if (content === null) await rm(file); else await writeFile(file, content);
     await failsWithoutOutput(f, /(?:ENOENT|nonempty|base64)/);
+  }
+});
+
+test('requires a separate signature for each Linux package', async t => {
+  for (const name of payloads.filter(name => /\.(?:AppImage|deb|rpm)$/.test(name))) {
+    const f = await fixture(t);
+    await rm(path.join(f.artifacts, `${name}.sig`));
+    await failsWithoutOutput(f, /ENOENT/);
   }
 });
 

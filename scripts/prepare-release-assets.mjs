@@ -8,7 +8,9 @@ function specsFor(version) {
   return [
     { dir: '900notes-macos', key: 'darwin-aarch64', payload: ['macos', '900Notes.app.tar.gz'], installers: [['dmg', `900Notes_${version}_aarch64.dmg`]] },
     { dir: '900notes-windows', key: 'windows-x86_64', payload: ['nsis', `900Notes_${version}_x64-setup.exe`], installers: [['msi', `900Notes_${version}_x64_en-US.msi`]] },
-    { dir: '900notes-linux', key: 'linux-x86_64', payload: ['appimage', `900Notes_${version}_amd64.AppImage`], installers: [['deb', `900Notes_${version}_amd64.deb`], ['rpm', `900Notes-${version}-1.x86_64.rpm`]] },
+    { dir: '900notes-linux', key: 'linux-x86_64', payload: ['appimage', `900Notes_${version}_amd64.AppImage`], installers: [] },
+    { dir: '900notes-linux', key: 'linux-x86_64-deb', payload: ['deb', `900Notes_${version}_amd64.deb`], installers: [] },
+    { dir: '900notes-linux', key: 'linux-x86_64-rpm', payload: ['rpm', `900Notes-${version}-1.x86_64.rpm`], installers: [] },
   ];
 }
 

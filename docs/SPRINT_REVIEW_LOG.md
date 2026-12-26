@@ -12,6 +12,28 @@ This document tracks the build → review cycle for each post-MVP sprint. No spr
 
 ---
 
+## Desktop upgrade rehearsal
+
+**Date** 2026-12-26
+
+The published v1.6.0 beta predates the in-app updater. The first step was an installer upgrade with existing synthetic data. Subsequent in-app tests used a temporary signing key and a loopback server. Candidate versions were local test labels. No release was published.
+
+- On Apple Silicon, an isolated build of the v1.6.0 tag created three notes, including a child note and multilingual text, and attached a CSV, a PNG and a binary file. A replacement DMG built from `2c463a9a` (test version 1.6.1) preserved them across two launches.
+- In Settings → About, the app rejected a modified archive and kept the installed executable and workspace intact. The correctly signed 1.6.2 test build installed and relaunched automatically. Note records, hierarchy, workspace registry and all attachment bytes still matched after a further offline restart. SQLite integrity and foreign key checks passed.
+- The macOS builds used an isolated app identifier, an automated test driver and ad hoc code signing. Production credentials and notarization remain outside this test.
+- On Debian 12 x64 under emulation, the published v1.6.0 DEB upgraded in place to the 1.6.1 test build from `2c463a9a`. The workspace held two synthetic notes and three attachments seeded in the v1.6.0 database. Note contents, metadata and file digests matched. Both PNGs rendered after the upgrade, including one with a stale image URL and a valid attachment ID.
+- A separate X11 clipboard test under Xvfb exposed a persistence issue in both Debian builds. A PNG pasted from `xclip` appeared in the editor, but the note saved only a temporary URL. There was no attachment ID or image data to recover after restart.
+- The generated Linux update entry offered a signed AppImage to the Debian client. It rejected the file with `invalid updater binary format` and left the workspace and executable unchanged. Adding a signed `linux-x86_64-deb` entry for the same version installed the DEB and relaunched the app.
+- The Debian format test used an updater-enabled build of `2c463a9a` labeled 1.5.99 to accept the v1.6.0 test packages. A second run installed the signed 1.6.1 candidate with a copy of the upgraded workspace. All original notes and attachments and an additional note and file matched after relaunch. The container ran with administrator rights.
+- On `29da93c2`, the editor stores an attachment before inserting a pasted WebKit image. Two clean Debian x64 profiles retained the same attachment ID and PNG bytes across a normal quit and reopen. Both showed the same image on screen. Images lost before this fix need to be pasted again.
+- The release workflow now signs each DEB and RPM and keeps the AppImage entry. Two isolated x64 clients built from `29da93c2` with test version 1.5.99 used the generated Linux entries on a loopback server. Debian 12 selected the released v1.6.0 DEB and Fedora 43 selected the RPM, each signed with the test key. Both installed and relaunched the expected executable with three notes, four files and the workspace registry intact. SQLite integrity and foreign key checks passed.
+- The Linux tests used container administrator rights. Interactive authorization prompts remain untested. The AppImage manifest entry passed validation, but the emulated host could not execute the x64 AppImage.
+- All 36 frontend tests, 16 release tests, type and privacy checks, and the desktop and mobile frontend builds passed.
+- Following the Windows x64 [fresh installs](https://github.com/900Labs/900Notes/actions/runs/51856075793), both [in-place upgrades](https://github.com/900Labs/900Notes/actions/runs/51867013033) passed at `52634262`. Separate runners verified the published v1.6.0 MSI and NSIS checksums, populated the app-created database, reopened it and installed the unsigned 1.6.1 test build in the same directory. Two multilingual notes, the parent and child relationship, the PNG and binary file hashes, and the active workspace matched immediately after installation and after two launches. Both apps closed normally and passed the SQLite checks.
+- The [repeatable Windows test](QUALITY_GATE.md#windows-upgrade-rehearsal) checks same-format installer upgrades. Signed Windows in-app updates and visual review on a pilot machine remain open.
+
+---
+
 ## PDF and linked assets follow-up
 
 **Date** 2026-12-25

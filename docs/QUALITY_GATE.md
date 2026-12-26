@@ -19,6 +19,12 @@ The same release package lane is available as the manual **Release Gate** GitHub
 
 Run `npm run check:release` to test tag/version agreement, platform asset names and signatures, checksum generation, and the draft upload verification gate with local fixtures.
 
+## Windows upgrade rehearsal
+
+In **Actions → Release Gate → Run workflow**, select the branch containing the candidate and enable **Test in-place NSIS and MSI upgrades from the published v1.6.0 beta**. Leave the optional ref empty to test that branch. This mode skips the usual preview builds and uses separate disposable Windows x64 runners for the two installer formats.
+
+Each runner checks the published installer against its pinned SHA-256, installs v1.6.0, and lets the app create its database. The test adds two synthetic notes and two attachments, reopens the old app, and upgrades in place to an unsigned build labeled 1.6.1 for the test. It checks the installed version, note hierarchy, metadata, file hashes, active workspace and SQLite integrity after installation and after each of two launches. The workflow publishes no release and uses no signing credentials.
+
 ## Checks
 
 1. **Public release gate**: `./scripts/verify-public-release.sh`

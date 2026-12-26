@@ -1,4 +1,5 @@
-import { EditorState, Plugin, PluginKey } from 'prosemirror-state'
+import { Fragment, Slice, type Node } from 'prosemirror-model'
+import { EditorState, Plugin, PluginKey, type SelectionBookmark } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { keymap } from 'prosemirror-keymap'
 import { history, undo, redo } from 'prosemirror-history'
@@ -10,10 +11,13 @@ import { createNodeViews } from './nodeviews'
 import * as api from '../api'
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+const MAX_CLIPBOARD_IMAGE_DIMENSION = 8192
+const MAX_CLIPBOARD_IMAGE_PIXELS = 16 * 1024 * 1024
 
 export interface EditorCallbacks {
   onChange: (content: string) => void
   onWikiLinkClick: (title: string) => void
+  onImagePasteError?: () => void
   getPageTitles: () => { id: string; title: string }[]
   getPageId?: () => string | null
 }
@@ -307,10 +311,38 @@ export function destroyEditor(view: EditorView) {
   view.destroy()
 }
 
-function buildImagePastePlugin(callbacks: EditorCallbacks): Plugin {
+type ClipboardImage = { node?: Node; file?: File }
+type PendingPaste = { id: symbol; bookmark?: SelectionBookmark }
+
+export function buildImagePastePlugin(callbacks: EditorCallbacks): Plugin {
+  const key = new PluginKey<ReadonlyMap<symbol, SelectionBookmark>>('imagePaste')
+  const clipboardFiles = new WeakMap<ClipboardEvent, File[]>()
+
   return new Plugin({
-    key: new PluginKey('imagePaste'),
+    key,
+    state: {
+      init: () => new Map<symbol, SelectionBookmark>(),
+      apply(transaction, pending) {
+        const change: PendingPaste | undefined = transaction.getMeta(key)
+        if (!change && (!pending.size || !transaction.docChanged)) return pending
+        const next = new Map<symbol, SelectionBookmark>()
+        for (const [id, bookmark] of pending) {
+          if (id !== change?.id) next.set(id, bookmark.map(transaction.mapping))
+        }
+        if (change?.bookmark) next.set(change.id, change.bookmark)
+        return next
+      },
+    },
     props: {
+      handleDOMEvents: {
+        paste(view, event) {
+          // Clipboard File and DataTransferItem access can expire after the paste event.
+          if (view.editable) {
+            clipboardFiles.set(event, getClipboardImageFiles(event.clipboardData))
+          }
+          return false
+        },
+      },
       handleDrop(view, event) {
         const dragEvent = event as DragEvent
         const files = dragEvent.dataTransfer?.files
@@ -331,33 +363,167 @@ function buildImagePastePlugin(callbacks: EditorCallbacks): Plugin {
         }
         return false
       },
-      handlePaste(view, event) {
-        const clipboardEvent = event as ClipboardEvent
-        const files = clipboardEvent.clipboardData?.files
-        if (!files || files.length === 0) return false
+      handlePaste(view, event, slice) {
+        const files = clipboardFiles.get(event) ?? getClipboardImageFiles(event.clipboardData)
+        const images = getPastedImages(slice, files)
+        if (images.length === 0) return false
 
-        let handled = false
-        for (const file of Array.from(files)) {
-          if (file.type.startsWith('image/')) {
-            handled = true
-            insertImageFromFile(view, file, callbacks).catch((error) => {
-              console.error('Image attachment failed:', error)
-            })
-          }
-        }
-        if (handled) {
-          event.preventDefault()
-          return true
-        }
-        return false
+        event.preventDefault()
+        const id = Symbol()
+        const bookmark = view.state.selection.getBookmark()
+        view.dispatch(view.state.tr.setMeta(key, { id, bookmark } satisfies PendingPaste))
+        void pasteImages(view, slice, images, callbacks, key, id)
+        return true
       },
     },
   })
 }
 
+function getClipboardImageFiles(data: DataTransfer | null): File[] {
+  if (!data) return []
+  const files = Array.from(data.files ?? []).filter(file => file.type.startsWith('image/'))
+  if (files.length > 0) return files
+  return Array.from(data.items ?? [])
+    .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+    .map(item => item.getAsFile())
+    .filter((file): file is File => file !== null)
+}
+
+function getPastedImages(slice: Slice, files: File[]): ClipboardImage[] {
+  const nodes: Node[] = []
+  slice.content.descendants(node => {
+    if (node.type === schema.nodes.image) nodes.push(node)
+  })
+
+  if (!nodes.length) return files.map(file => ({ file }))
+  const unbacked = nodes.filter(node => !node.attrs.attachmentId)
+  // WebKit can deliver the same picture as a File and as an image in native HTML.
+  if (unbacked.length === files.length) return unbacked.map((node, i) => ({ node, file: files[i] }))
+  return unbacked
+    .filter(node => typeof node.attrs.src === 'string' && /^blob:/i.test(node.attrs.src.trim()))
+    .map(node => ({ node }))
+}
+
+async function readNativeClipboardImage(src: string): Promise<File> {
+  // URL.origin reports "null" for Tauri's custom scheme. Match the exact
+  // document scheme and host, and accept only browser-issued blob URL paths.
+  const prefix = `blob:${location.protocol}//${location.host}/`
+  const objectId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+  if (!location.host || !src.startsWith(prefix) || !objectId.test(src.slice(prefix.length))) {
+    throw new Error('Clipboard image URL is outside this document')
+  }
+
+  // WebKit exposes a native clipboard image as an <img> whose blob is
+  // readable by the canvas, even when the app's CSP blocks fetching it.
+  const image = new Image()
+  image.src = src
+  await image.decode()
+  const { naturalWidth: width, naturalHeight: height } = image
+  if (!width || !height || width > MAX_CLIPBOARD_IMAGE_DIMENSION ||
+      height > MAX_CLIPBOARD_IMAGE_DIMENSION || width * height > MAX_CLIPBOARD_IMAGE_PIXELS) {
+    throw new Error('Clipboard image exceeds supported dimensions')
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  try {
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Clipboard image could not be rendered')
+    context.drawImage(image, 0, 0)
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('Clipboard image could not be encoded')
+    return new File([blob], 'pasted-image.png', { type: blob.type })
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
+}
+
+function replacePastedImages(content: Fragment, replacements: Map<Node, Node | null>): Fragment {
+  const nodes: Node[] = []
+  content.forEach(node => {
+    if (replacements.has(node)) {
+      const replacement = replacements.get(node)
+      if (replacement) nodes.push(replacement)
+    } else if (node.childCount) {
+      const children = replacePastedImages(node.content, replacements)
+      if (children.childCount) nodes.push(node.copy(children))
+    } else {
+      nodes.push(node)
+    }
+  })
+  return Fragment.fromArray(nodes)
+}
+
+async function pasteImages(
+  view: EditorView,
+  slice: Slice,
+  images: ClipboardImage[],
+  callbacks: EditorCallbacks,
+  key: PluginKey<ReadonlyMap<symbol, SelectionBookmark>>,
+  id: symbol,
+) {
+  const pageId = callbacks.getPageId?.()
+  const replacements = new Map<Node, Node | null>()
+  const appended: Node[] = []
+  let failed = false
+  for (const { node, file } of images) {
+    if (!pageId || view.isDestroyed || callbacks.getPageId?.() !== pageId) break
+    if (node) replacements.set(node, null)
+    try {
+      const source = file ?? await readNativeClipboardImage(node!.attrs.src)
+      const stored = await storeImage(view, source, callbacks, pageId)
+      if (!stored) break
+      if (node) {
+        replacements.set(node, stored.type.create({
+          ...stored.attrs,
+          alt: node.attrs.alt || stored.attrs.alt,
+          title: node.attrs.title,
+        }, null, node.marks))
+      } else {
+        appended.push(stored)
+      }
+    } catch (error) {
+      failed = true
+      console.error('Image attachment failed:', error)
+    }
+  }
+
+  if (view.isDestroyed) return
+  const { state } = view
+  const bookmark = key.getState(state)?.get(id)
+  const transaction = state.tr.setMeta(key, { id } satisfies PendingPaste)
+  if (bookmark && pageId && callbacks.getPageId?.() === pageId) {
+    const original = replacements.size ? replacePastedImages(slice.content, replacements) : slice.content
+    const content = original.append(Fragment.fromArray(appended))
+    if (content.size) {
+      const { openStart, openEnd } = Slice.maxOpen(content)
+      const pasted = new Slice(content, Math.min(slice.openStart, openStart), appended.length ? 0 : Math.min(slice.openEnd, openEnd))
+      const target = bookmark.resolve(state.doc)
+      transaction.setSelection(target).replaceSelection(pasted).setMeta('paste', true).setMeta('uiEvent', 'paste')
+      if (state.selection.eq(target)) transaction.scrollIntoView()
+      else transaction.setSelection(state.selection.map(transaction.doc, transaction.mapping))
+    }
+  }
+  view.dispatch(transaction)
+  if (failed && !view.isDestroyed && callbacks.getPageId?.() === pageId) {
+    callbacks.onImagePasteError?.()
+  }
+}
+
 export async function insertImageFromFile(view: EditorView, file: File, callbacks: EditorCallbacks) {
   const pageId = callbacks.getPageId?.()
   if (!pageId) return
+  const imageNode = await storeImage(view, file, callbacks, pageId)
+  if (!imageNode) return
+  const tr = view.state.tr.replaceSelectionWith(imageNode, false)
+  view.dispatch(tr)
+  view.focus()
+}
+
+async function storeImage(view: EditorView, file: File, callbacks: EditorCallbacks, pageId: string) {
+  if (view.isDestroyed || callbacks.getPageId?.() !== pageId) return
   if (file.size > MAX_ATTACHMENT_BYTES) {
     throw new Error('Attachment exceeds 25 MB limit')
   }
@@ -375,16 +541,13 @@ export async function insertImageFromFile(view: EditorView, file: File, callback
 
   if (view.isDestroyed || callbacks.getPageId?.() !== pageId) return
 
-  const imageNode = schema.nodes.image.create({
+  return schema.nodes.image.create({
     src: '',
     alt: file.name,
     title: '',
     attachmentId: attachment.id,
   })
 
-  const tr = view.state.tr.replaceSelectionWith(imageNode, false)
-  view.dispatch(tr)
-  view.focus()
 }
 
 export function insertImage(view: EditorView, src: string, alt: string, attachmentId: string | null) {

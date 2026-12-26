@@ -248,3 +248,18 @@ At 2 weeks per sprint, the full post-MVP roadmap is approximately **40 weeks** (
 - [x] Update stale PDF/font documentation to match the current built-in PDF writer
 
 **Deliverables**: Clean public release gate, complete locale coverage, reconciled sprint docs, and no tracked generated/fake binary artifacts.
+
+---
+
+## Desktop release reliability
+
+The [upgrade rehearsal](SPRINT_REVIEW_LOG.md#desktop-upgrade-rehearsal) covers existing workspaces and signed updates separately from fresh installs.
+
+- [x] Verify stored notes and attachment bytes across installer upgrades on macOS ARM64 and Debian x64.
+- [x] Confirm that the macOS updater rejects a modified archive and installs a correctly signed build.
+- [x] Generate separate signed Linux updates and verify installation and relaunch on Debian (DEB) and Fedora (RPM).
+- [x] Preserve PNGs pasted from the X11 clipboard across a normal restart on Debian.
+- [ ] Verify a full AppImage update on a compatible Linux x64 host and interactive privilege prompts for DEB and RPM updates.
+- [x] Verify in-place Windows x64 MSI and NSIS upgrades from the published v1.6.0 installers across two subsequent launches.
+- [ ] Test a signed Windows in-app update.
+- [ ] Test recovery on the intended pilot devices.

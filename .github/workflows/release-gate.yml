@@ -7,6 +7,10 @@ on:
         description: Optional branch, tag, or commit to preview
         required: false
         type: string
+      windows_upgrade_only:
+        description: Test in-place NSIS and MSI upgrades from the published v1.6.0 beta
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -35,6 +39,7 @@ jobs:
       - run: npm run check:version
 
   macos-release-gate:
+    if: ${{ !inputs.windows_upgrade_only }}
     needs: preflight
     runs-on: macos-latest
     steps:
@@ -89,6 +94,7 @@ jobs:
             src-tauri/target/release/bundle/dmg/SHA256SUMS
 
   windows-linux-bundles:
+    if: ${{ !inputs.windows_upgrade_only }}
     needs: preflight
     name: ${{ matrix.label }} unsigned bundle
     runs-on: ${{ matrix.os }}
@@ -129,3 +135,45 @@ jobs:
           name: 900notes-${{ runner.os }}-unsigned
           if-no-files-found: error
           path: src-tauri/target/release/bundle/**
+
+  windows-upgrade:
+    if: ${{ inputs.windows_upgrade_only }}
+    needs: preflight
+    name: Windows ${{ matrix.installer }} upgrade from v1.6.0
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        installer: [nsis, msi]
+    env:
+      INSTALLER_FORMAT: ${{ matrix.installer }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
+      - name: Install v1.6.0 and reopen a populated workspace
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/test-windows-upgrade.ps1 -Phase Baseline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build a higher-version unsigned test installer
+        shell: pwsh
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP 'tauri-upgrade.json'
+          '{"version":"1.6.1","bundle":{"createUpdaterArtifacts":false}}' | Set-Content $config
+          npm exec --yes --package '@tauri-apps/cli@2.11.4' -- tauri build --ci --bundles $env:INSTALLER_FORMAT --config $config
+      - name: Upgrade in place and verify preservation after two launches
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/test-windows-upgrade.ps1 -Phase Upgrade
