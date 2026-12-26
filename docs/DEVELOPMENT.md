@@ -4,7 +4,7 @@
 
 | Tool | Version | Install |
 |------|---------|---------|
-| Rust | 1.90+ | [rustup.rs](https://rustup.rs) |
+| Rust | 1.94+ | [rustup.rs](https://rustup.rs) |
 | Node.js | 22.12+ | [nodejs.org](https://nodejs.org) |
 | Tauri CLI | v2 | `cargo install tauri-cli --version "^2"` |
 
