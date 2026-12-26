@@ -12,6 +12,16 @@ This document tracks the build → review cycle for each post-MVP sprint. No spr
 
 ---
 
+## Linux desktop dependency update
+
+**Date** 2026-12-26
+
+The Linux desktop build pulled in `glib 0.18.5` through GTK and WebKitGTK. Tauri 2.13.1 and the compatible dialog and filesystem plugins now resolve to a single `glib 0.22.11`. The JavaScript packages match the native versions. Source builds require Rust 1.94 or newer.
+
+The Linux x64 and ARM64 dependency trees both retain GTK 3 and WebKitGTK. An unfiltered `cargo audit` reported [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html) before the update and no longer reported it afterward. The remaining warnings were already present. The Rust build and 83 Rust tests passed on 1.94, along with 36 frontend tests, 16 release tests and the desktop and mobile frontend builds.
+
+---
+
 ## Desktop upgrade rehearsal
 
 **Date** 2026-12-26

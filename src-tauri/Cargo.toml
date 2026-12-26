@@ -5,7 +5,7 @@ description = "Knowledge base and note-taking with bidirectional linking. Your s
 authors = ["900 Labs"]
 license = "Apache-2.0"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.94"
 
 [lib]
 name = "notes_lib"
@@ -15,9 +15,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-fs = "2.8"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }

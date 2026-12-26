@@ -259,6 +259,7 @@ The [upgrade rehearsal](SPRINT_REVIEW_LOG.md#desktop-upgrade-rehearsal) covers e
 - [x] Confirm that the macOS updater rejects a modified archive and installs a correctly signed build.
 - [x] Generate separate signed Linux updates and verify installation and relaunch on Debian (DEB) and Fedora (RPM).
 - [x] Preserve PNGs pasted from the X11 clipboard across a normal restart on Debian.
+- [x] Remove the affected `glib` dependency from the Linux desktop build and verify the [updated dependency tree](SPRINT_REVIEW_LOG.md#linux-desktop-dependency-update).
 - [ ] Verify a full AppImage update on a compatible Linux x64 host and interactive privilege prompts for DEB and RPM updates.
 - [x] Verify in-place Windows x64 MSI and NSIS upgrades from the published v1.6.0 installers across two subsequent launches.
 - [ ] Test a signed Windows in-app update.
