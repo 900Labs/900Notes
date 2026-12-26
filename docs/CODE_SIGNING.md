@@ -96,7 +96,17 @@ signtool verify /pa /v 900Notes-Setup.exe
 
 ## App auto-updater
 
-The Tauri updater is wired into the app. It is independent of Apple and Windows code signing: users get seamless in-app updates over GitHub Releases without needing a paid developer account.
+The Tauri updater uses its own signing key, independent of Apple and Windows code signing. The published v1.6.0 beta predates the updater and needs an installer upgrade first.
+
+Linux installations look for a package-specific entry in `latest.json` before using the generic platform entry. Each entry must pair the file with its own updater signature.
+
+| Manifest entry | Signed file |
+| --- | --- |
+| `linux-x86_64` | `.AppImage` |
+| `linux-x86_64-deb` | `.deb` |
+| `linux-x86_64-rpm` | `.rpm` |
+
+The [desktop upgrade rehearsal](SPRINT_REVIEW_LOG.md#desktop-upgrade-rehearsal) showed that a DEB installation rejects an AppImage even when its signature is valid. For DEB and RPM installations, the system package manager may prompt for administrator access.
 
 **How it works**: The app checks the endpoint configured in `tauri.conf.json` (a `latest.json` manifest hosted on GitHub Releases). When a newer version exists, the user sees it in Settings > About, downloads it, and the app installs and relaunches. Each update bundle is signed with a minisign keypair that the updater verifies before installing, so only maintainers who hold the private key can publish updates.
 
@@ -114,7 +124,7 @@ The Tauri updater is wired into the app. It is independent of Apple and Windows 
 
 3. If the key has a password, also set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The generated key uses an empty password, so this secret can be omitted.
 
-4. The `Release` workflow reads the secret from the `release` environment. With `createUpdaterArtifacts: true`, the updater uses the macOS `.app.tar.gz`, the Windows NSIS `-setup.exe`, and the Linux `.AppImage`, each with an adjacent `.sig`.
+4. The `Release` workflow reads the secret from the `release` environment. Tauri generates updater signatures for the macOS `.app.tar.gz`, Windows NSIS `-setup.exe` and Linux `.AppImage`. The workflow runs `cargo tauri signer sign` for the DEB and RPM as well. Each payload needs an adjacent `.sig` file.
 5. Before upload, the workflow selects each package in its expected platform directory and checks versioned filenames against the tag. It verifies the staged checksums and generates URLs from the staged names. [GitHub release asset naming](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
 **To generate a new keypair** (only if the private key is lost or compromised):
