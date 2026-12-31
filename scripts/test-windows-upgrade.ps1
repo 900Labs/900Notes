@@ -89,9 +89,11 @@ if ($Phase -eq 'Baseline') {
 } else {
     Assert-NotesVersion '1.6.0'
     Test-NotesFixture check
-    $candidate = Join-Path "src-tauri/target/release/bundle/$kind" ($filename.Replace('1.6.0', '1.6.1'))
+    $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+    if ([version]$version -le [version]'1.6.0') { throw 'Expected a newer candidate' }
+    $candidate = Join-Path "src-tauri/target/release/bundle/$kind" ($filename.Replace('1.6.0', $version))
     Install-NotesPackage (Resolve-Path -LiteralPath $candidate).Path
-    Assert-NotesVersion '1.6.1'
+    Assert-NotesVersion $version
     Test-NotesFixture check
     foreach ($launch in 1..2) {
         Start-NotesAndClose
