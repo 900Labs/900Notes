@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Seed and verify a synthetic v1.6.0 workspace during disposable installer tests.
+"""Seed and verify a synthetic desktop workspace during disposable rehearsals.
 
-Run only after the released app has created its workspace and has exited.
+Run after the app has created its workspace and is idle or has exited.
 Usage: python scripts/windows-upgrade-fixture.py seed|check DB SNAPSHOT
 """
 import base64
@@ -62,6 +62,8 @@ def allowed_seed(db, snapshot):
     runner_temp = Path(os.environ.get("RUNNER_TEMP", str(temp))).resolve()
     hosted = os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
     appdata = os.environ.get("APPDATA")
+    if sys.platform == "darwin":
+        appdata = Path.home() / "Library/Application Support"
     app_db = (Path(appdata) / "com.ninelabs.notes" / "900notes.db").resolve() if appdata else None
     if not (within(db, temp) or (hosted and app_db == db)):
         raise ValueError("Seed DB must be in the temporary directory or the exact hosted runner app-data path")

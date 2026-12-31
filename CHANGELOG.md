@@ -2,12 +2,19 @@
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.7.1 (unpublished candidate)
+
+New features are frozen for this candidate. The public 1.6.0 beta requires an installer upgrade because it predates the in-app updater. Before upgrading, export each workspace in Settings > Data and keep a separate copy. After installation, check the notes and attachments in each workspace. Restoring a backup replaces the active workspace.
+
+### Desktop updates
+
+- Added signed in-app updates and separate Linux update packages for AppImage, DEB and RPM installations.
+- Release checks now match the tag to the package version and verify each draft asset before publishing.
 
 ### Security
 
 - Replaced the iterative SHA-256 key derivation with the memory-hard Argon2id KDF for workspace encryption, encrypted share bundles, and the LAN sync transport. Legacy data remains readable and is upgraded on the next passphrase change or re-export (ENC-2).
-- Hardened encrypted-workspace unlock against swapped recovery files: the leftover plaintext is now authenticated with an HMAC sidecar bound to the passphrase and snapshot; a file that fails the check is discarded and re-derived from the snapshot instead of being trusted (ENC-1).
+- Encrypted workspaces check the integrity of files left by an interrupted session. If recovery is required, the app asks before opening the last encrypted snapshot and preserves the interrupted files in a local recovery folder. This folder can contain unencrypted notes.
 - Enforced a 12-character minimum for workspace passphrases on enable and change, matching the sync pairing policy (ENC-3).
 - Share bundle imports no longer overwrite local pages. Imported page ids that collide with existing local pages are remapped to fresh UUIDs, with parent links, tags, and properties rewritten, so a crafted bundle cannot replace local content via timestamps (SHARE-1).
 - Blocked `javascript:`, `data:`, and other dangerous schemes in editor link hrefs and HTML export via a scheme allowlist (XSS-1).
@@ -23,6 +30,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Pending edits stay with their original page. Keyboard navigation works in the command palette and dialogs.
+- Pasted images are stored with their notes, including on Linux. Images lost before this fix need to be pasted again.
+- PDF export shapes multilingual text locally. Notion and Obsidian imports preserve linked local assets and report missing or ambiguous files.
+- Updated desktop dependencies, including the Linux GTK stack. Building from source now requires Rust 1.94 or newer.
 - Web clipper now returns the correct `423 Locked` reason phrase instead of falling through to `500` (CLIP-1).
 - Resolved high-severity PostCSS and DOMPurify npm advisories via `npm audit fix` (DEP-1).
 

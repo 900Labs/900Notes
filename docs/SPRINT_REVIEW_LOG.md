@@ -12,6 +12,36 @@ This document tracks the build → review cycle for each post-MVP sprint. No spr
 
 ---
 
+## v1.7.1 candidate
+
+**Date** 2026-12-31
+
+Feature work is frozen. The [candidate](https://github.com/900Labs/900Notes/commit/c6bac35790aaee524687d0577bc2cea74c290d24) uses version 1.7.1 across npm, Cargo and both Tauri configurations. No tag or public release was created.
+
+### Upgrades
+
+- Both [Windows installer upgrades](https://github.com/900Labs/900Notes/actions/runs/52930546442) from the published v1.6.0 beta to 1.7.1 passed at `0ebaf7e3`. MSI and NSIS each preserved two multilingual notes, their parent link, a PNG and a binary attachment across two launches. The next commit changed only the signed update test.
+- Both [signed update rehearsals](https://github.com/900Labs/900Notes/actions/runs/52932313325) passed at `c6bac357`. The client used the same source with test version 1.6.1 because v1.6.0 predates the updater. Each runner generated a disposable Tauri key and served the update on loopback.
+- Windows x64 NSIS and Linux x64 AppImage rejected an altered download, installed the valid candidate and relaunched automatically. Both retained the same workspace, note records and attachment hashes after a second launch. SQLite integrity and foreign key checks passed.
+- Independent review and trial runs tightened the test. The Windows comparison now uses the executable extracted from the installer because packaging changes its bytes. The runner retains the relaunch process handle to verify a normal exit. Both Windows exits returned zero.
+
+### Backup and recovery
+
+The [desktop preview workflow](https://github.com/900Labs/900Notes/actions/runs/52934325626) passed on the same commit after the signed update tests. Each runner uploaded its normal preview packages before starting the [recovery rehearsal](QUALITY_GATE.md#backup-and-recovery-rehearsal) with a separate automated frontend and synthetic workspaces.
+
+- Windows x64, Linux x64 and macOS ARM64 each restored JSON and encrypted backups from disk. Malformed or incomplete JSON, an altered encrypted backup and an incorrect passphrase left the destination unchanged.
+- Each test terminated the app after writing a new note. The app required explicit confirmation before reopening the previous encrypted snapshot. The test read the newer note from a separate copy of the preserved database and journal. The recovered workspace retained the original notes and attachments on another launch.
+- Every clean exit removed the live plaintext database and SQLite sidecars. The separate recovery copy remains on disk and may contain unencrypted notes.
+- Downloaded preview archives matched GitHub's SHA-256 digests. The six installers were checksummed locally. The Apple Silicon DMG also matched the workflow checksum and passed `hdiutil verify`.
+
+The local gate passed 83 Rust tests, 36 frontend tests, 16 release checks, type checking, formatting, Clippy and the desktop build. The mobile build and npm audit passed. Cargo audit passed with nine allowed warnings and the two existing quick-xml exceptions.
+
+### Remaining checks
+
+Review the visible backup dialogs and recovery prompt on pilot devices and exercise interactive DEB and RPM authorization. Production signing, publisher identity, Apple notarization and the public updater feed were outside these rehearsals.
+
+---
+
 ## Linux desktop dependency update
 
 **Date** 2026-12-26

@@ -253,6 +253,8 @@ At 2 weeks per sprint, the full post-MVP roadmap is approximately **40 weeks** (
 
 ## Desktop release reliability
 
+Feature work is frozen for the unpublished [v1.7.1 candidate](SPRINT_REVIEW_LOG.md#v171-candidate). Limit changes to release preparation, verification and fixes for release blockers.
+
 The [upgrade rehearsal](SPRINT_REVIEW_LOG.md#desktop-upgrade-rehearsal) covers existing workspaces and signed updates separately from fresh installs.
 
 - [x] Verify stored notes and attachment bytes across installer upgrades on macOS ARM64 and Debian x64.
@@ -260,7 +262,10 @@ The [upgrade rehearsal](SPRINT_REVIEW_LOG.md#desktop-upgrade-rehearsal) covers e
 - [x] Generate separate signed Linux updates and verify installation and relaunch on Debian (DEB) and Fedora (RPM).
 - [x] Preserve PNGs pasted from the X11 clipboard across a normal restart on Debian.
 - [x] Remove the affected `glib` dependency from the Linux desktop build and verify the [updated dependency tree](SPRINT_REVIEW_LOG.md#linux-desktop-dependency-update).
-- [ ] Verify a full AppImage update on a compatible Linux x64 host and interactive privilege prompts for DEB and RPM updates.
+- [x] Verify a full signed AppImage update and automatic relaunch on a Linux x64 host.
+- [ ] Check the interactive privilege prompts for DEB and RPM updates.
 - [x] Verify in-place Windows x64 MSI and NSIS upgrades from the published v1.6.0 installers across two subsequent launches.
-- [ ] Test a signed Windows in-app update.
+- [x] Test a signed Windows NSIS in-app update, automatic relaunch and another start.
+- [x] Verify JSON and encrypted restores, interrupted edit preservation and clean reopening on hosted Windows, macOS and Linux runners.
+- [x] Check all six preview package checksums and verify the macOS disk image.
 - [ ] Test recovery on the intended pilot devices.

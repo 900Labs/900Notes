@@ -11,6 +11,14 @@ on:
         description: Test in-place NSIS and MSI upgrades from the published v1.6.0 beta
         type: boolean
         default: false
+      signed_update_only:
+        description: Rehearse signed NSIS and AppImage updates with disposable keys
+        type: boolean
+        default: false
+      verify_recovery:
+        description: Test backup and interrupted recovery after building the normal previews
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -27,6 +35,11 @@ jobs:
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
     steps:
+      - name: Require preview builds for recovery
+        if: ${{ inputs.verify_recovery && (inputs.windows_upgrade_only || inputs.signed_update_only) }}
+        run: |
+          echo "::error::Disable the update-only options to run recovery with preview builds."
+          exit 1
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -39,7 +52,7 @@ jobs:
       - run: npm run check:version
 
   macos-release-gate:
-    if: ${{ !inputs.windows_upgrade_only }}
+    if: ${{ !inputs.windows_upgrade_only && !inputs.signed_update_only }}
     needs: preflight
     runs-on: macos-latest
     steps:
@@ -93,8 +106,15 @@ jobs:
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/dmg/SHA256SUMS
 
+      - name: Verify backups and interrupted recovery
+        if: ${{ inputs.verify_recovery }}
+        timeout-minutes: 15
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 -u scripts/test-desktop-recovery.py
+
   windows-linux-bundles:
-    if: ${{ !inputs.windows_upgrade_only }}
+    if: ${{ !inputs.windows_upgrade_only && !inputs.signed_update_only }}
     needs: preflight
     name: ${{ matrix.label }} unsigned bundle
     runs-on: ${{ matrix.os }}
@@ -136,6 +156,21 @@ jobs:
           if-no-files-found: error
           path: src-tauri/target/release/bundle/**
 
+      - name: Verify backups and interrupted recovery
+        if: ${{ inputs.verify_recovery }}
+        timeout-minutes: 15
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get install -y xvfb xauth dbus-x11
+            xvfb-run -a dbus-run-session -- python3 -u scripts/test-desktop-recovery.py
+          else
+            python -u scripts/test-desktop-recovery.py
+          fi
+
   windows-upgrade:
     if: ${{ inputs.windows_upgrade_only }}
     needs: preflight
@@ -165,15 +200,57 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - name: Build a higher-version unsigned test installer
+      - name: Build the candidate installer
         shell: pwsh
-        run: |
-          $config = Join-Path $env:RUNNER_TEMP 'tauri-upgrade.json'
-          '{"version":"1.6.1","bundle":{"createUpdaterArtifacts":false}}' | Set-Content $config
-          npm exec --yes --package '@tauri-apps/cli@2.11.4' -- tauri build --ci --bundles $env:INSTALLER_FORMAT --config $config
+        run: npm exec --yes --package '@tauri-apps/cli@2.11.4' -- tauri build --ci --bundles $env:INSTALLER_FORMAT --config src-tauri/tauri.unsigned.conf.json
       - name: Upgrade in place and verify preservation after two launches
         timeout-minutes: 8
         shell: pwsh
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/test-windows-upgrade.ps1 -Phase Upgrade
+
+  signed-update:
+    if: ${{ inputs.signed_update_only }}
+    needs: preflight
+    name: Signed ${{ matrix.bundle }} update and relaunch
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundle: NSIS
+          - os: ubuntu-22.04
+            bundle: AppImage
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux GUI and packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libfuse2 xvfb xauth xdotool openbox wmctrl dbus-x11
+      - run: npm ci
+      - name: Install the pinned Tauri CLI outside the checkout
+        shell: bash
+        run: npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund @tauri-apps/cli@2.11.4
+      - name: Verify signature rejection, installation, restart and persistence
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a dbus-run-session -- bash -ec 'openbox & python3 -u scripts/test-signed-update.py'
+          else
+            python -u scripts/test-signed-update.py
+          fi
