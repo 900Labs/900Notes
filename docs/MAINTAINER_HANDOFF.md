@@ -2,7 +2,7 @@
 
 ## Release intent
 
-Feature work is frozen for the unpublished 1.7.1 candidate. The public v1.6.0 beta requires a manual installer upgrade. Ask users to export a backup of each workspace first. Keep the existing v1.7.0 tag in place. Its source still declares 1.6.0.
+[v1.7.1](https://github.com/900Labs/900Notes/releases/tag/v1.7.1) was published on 2026-12-31. The public v1.6.0 beta requires a manual installer upgrade. Ask users to export a backup of each workspace first. Keep the existing v1.7.0 tag in place. Its source still declares 1.6.0.
 
 ## Review priorities
 
@@ -41,13 +41,13 @@ The broader local gate also runs the Rust dependency audit:
 ./scripts/verify-local.sh
 ```
 
-## Release procedure
+## Procedure for a future release
 
 1. Complete the manual checks in `docs/AUDIT_REPORT.md` on a disposable workspace.
 2. Pin [Release Gate](QUALITY_GATE.md) to the reviewed candidate commit. Run the signed NSIS and AppImage rehearsal first, then the backup and recovery preview and the v1.6.0 Windows installer rehearsal.
 3. Record checksums and installation results for macOS, Windows and Linux. Repeat the rehearsals if the packaged source changes.
 4. Review the [signing configuration](CODE_SIGNING.md) with the release reviewer. Disposable updater signatures give no assurance about Windows publisher identity or Apple notarization.
-5. After release approval, create the annotated `v1.7.1` tag on the final reviewed commit. Pushing it starts the protected release workflow, which can publish automatically after the draft assets pass validation.
+5. After release approval, create a new annotated version tag on the final reviewed commit. Pushing it starts the protected release workflow, which can publish automatically after the draft assets pass validation.
 6. Confirm the published changelog, platform packages, updater manifest and checksums.
 
 Do not reuse or move an older release tag.

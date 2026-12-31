@@ -24,18 +24,46 @@ Free. Forever.
 
 ## Install
 
-Download the public-beta package for your operating system from the [Releases page](https://github.com/900Labs/900Notes/releases). Version 1.6.0 provides macOS Apple Silicon, Windows x64, and Linux x64 packages.
+Download [900Notes v1.7.1](https://github.com/900Labs/900Notes/releases/tag/v1.7.1), the current stable desktop release.
+If you use the v1.6.0 beta, [back up each workspace before upgrading](#upgrading-from-the-v160-beta).
 
-The packages are not signed or notarized yet. Your operating system may show an untrusted-publisher warning. Verify the download against the SHA-256 checksum published in the release notes before trusting it:
+| Platform | Download |
+| --- | --- |
+| macOS, Apple Silicon | [DMG](https://github.com/900Labs/900Notes/releases/download/v1.7.1/900Notes_1.7.1_aarch64.dmg) |
+| Windows x64 | [Setup EXE](https://github.com/900Labs/900Notes/releases/download/v1.7.1/900Notes_1.7.1_x64-setup.exe) or [MSI](https://github.com/900Labs/900Notes/releases/download/v1.7.1/900Notes_1.7.1_x64_en-US.msi) |
+| Linux x64 | [AppImage](https://github.com/900Labs/900Notes/releases/download/v1.7.1/900Notes_1.7.1_amd64.AppImage), [DEB](https://github.com/900Labs/900Notes/releases/download/v1.7.1/900Notes_1.7.1_amd64.deb) or [RPM](https://github.com/900Labs/900Notes/releases/download/v1.7.1/900Notes-1.7.1-1.x86_64.rpm) |
+
+### Upgrading from the v1.6.0 beta
+
+The beta predates the in-app updater, so install v1.7.1 manually.
+
+1. In each workspace, choose **Settings > Data Location > Export Workspace**. Keep the unencrypted JSON backup somewhere private, then close 900Notes.
+2. Download and [verify the package](#verify-your-download) for your computer. On Windows and Linux, use the same package format you installed before.
+3. Install v1.7.1 and reopen each workspace to check your notes and attachments. A normal upgrade keeps your data in place. Restoring a backup replaces the active workspace.
+
+For future updates, choose **Settings > About > Check for Updates**. 900Notes verifies the signature of each in-app update before installing it.
+
+### Verify your download
+
+Windows installers lack an Authenticode signature. The macOS app uses ad hoc signing without Apple notarization. Your operating system may show a publisher warning.
+
+Open a terminal in your downloads folder and run the command for your package. Compare the result with the entry for that exact filename in [SHA256SUMS](https://github.com/900Labs/900Notes/releases/download/v1.7.1/SHA256SUMS). If the values differ, do not install the file.
 
 ```bash
-# macOS / Linux
-shasum -a 256 900Notes-1.6.0-<platform>.<ext>
-# Windows (PowerShell)
-Get-FileHash 900Notes-1.6.0-<platform>.<ext> -Algorithm SHA256
+# macOS
+shasum -a 256 900Notes_1.7.1_aarch64.dmg
+
+# Linux (choose the file you downloaded)
+sha256sum 900Notes_1.7.1_amd64.AppImage
+sha256sum 900Notes_1.7.1_amd64.deb
+sha256sum 900Notes-1.7.1-1.x86_64.rpm
 ```
 
-Compare the output to the checksum in the release notes. If you cannot verify a checksum, or prefer not to bypass the publisher warning, build the app from source.
+```powershell
+# Windows (choose the file you downloaded)
+Get-FileHash 900Notes_1.7.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash 900Notes_1.7.1_x64_en-US.msi -Algorithm SHA256
+```
 
 ### Run from source
 
@@ -44,6 +72,7 @@ Requirements:
 - Node.js 22.12 or newer
 - Rust 1.94 or newer
 - The [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system
+- Tauri CLI 2, installed with `cargo install tauri-cli --version 2.11.4 --locked`
 
 ```bash
 git clone https://github.com/900Labs/900Notes.git
@@ -52,10 +81,10 @@ npm ci
 npm run tauri:dev
 ```
 
-Build a desktop package:
+To build a local desktop package without signing updater files, run the following command.
 
 ```bash
-npm run tauri:build
+npm run tauri:build -- --config src-tauri/tauri.unsigned.conf.json
 ```
 
 ## First steps
@@ -64,26 +93,26 @@ npm run tauri:build
 2. Type `/` to insert a block or use Markdown-style shortcuts such as `# `, `- `, and `> `.
 3. Type `[[` and choose another page to create a link. Open Backlinks or Graph View to explore connections.
 4. Add tags below the editor. Select a tag in the sidebar to see matching pages.
-5. Open **Settings > Data** to make a workspace backup. Restoring a backup exactly replaces the active workspace after confirmation.
+5. Choose **Settings > Data Location > Export Workspace** to make a backup. Restoring a backup replaces the active workspace after confirmation.
 6. Open **Settings > Security** if you want to encrypt the active workspace. Keep the passphrase safe because it cannot be recovered.
 
 ## Data and privacy
 
 Each workspace uses a local SQLite database in the operating system's application data directory. Attachments are stored in the same database and are limited to 25 MB per file. A workspace backup includes notes, trash, tags, properties, attachments, audio metadata, custom templates, searches, smart folders, favorites, tag groups, revisions, and settings. It does not include passphrases, clipper tokens, sync state, or plugin code.
 
-900Notes does not send telemetry. Network access occurs only when the user starts a local sync session or uses an explicit capture or sharing feature. See [SECURITY.md](SECURITY.md), [docs/PRIVACY_MODEL.md](docs/PRIVACY_MODEL.md), and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the boundaries.
+900Notes does not send telemetry. Checking for updates contacts GitHub. Local sync, capture and sharing can also use the network. See [SECURITY.md](SECURITY.md), [docs/PRIVACY_MODEL.md](docs/PRIVACY_MODEL.md), and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the boundaries.
 
 Encryption protects a workspace at rest after a clean shutdown. While the app is unlocked it uses a temporary plaintext database. After an interruption, if 900Notes cannot verify the database, it asks before opening an older encrypted snapshot. That choice saves the interrupted files in a local recovery folder. The folder can contain unencrypted notes and stays on disk until you remove it.
 
 ## Import and export
 
-Use Settings → Data to select an unzipped Notion Markdown export or an Obsidian vault. Linked local files are copied into the workspace. Imported images appear beside their source text, and other files can be saved using the attachment buttons on the page.
+Use **Settings > Data Location** to select an unzipped Notion Markdown export or an Obsidian vault. Linked local files are copied into the workspace. Imported images appear beside their source text, and other files can be saved using the attachment buttons on the page.
 
 Use Export as PDF for a page or Export Workspace as PDF for the full workspace. Both work offline with embedded fonts for Latin, Arabic, Devanagari, Bengali, and Ethiopic text.
 
 ## Backups
 
-The version 1.6 backup format uses exact replace semantics. Importing a valid backup replaces all user-created data in the active workspace inside one database transaction. Older partial-export files are rejected rather than imported ambiguously. Keep a second copy of important backups on storage you control.
+Importing a valid workspace backup replaces all user-created data in the active workspace in one database transaction. 900Notes rejects older partial exports. Keep a second copy of important backups on storage you control.
 
 ## Development
 

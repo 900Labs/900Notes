@@ -2,9 +2,9 @@
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## 1.7.1 (unpublished candidate)
+## [1.7.1](https://github.com/900Labs/900Notes/releases/tag/v1.7.1) (2026-12-31)
 
-New features are frozen for this candidate. The public 1.6.0 beta requires an installer upgrade because it predates the in-app updater. Before upgrading, export each workspace in Settings > Data and keep a separate copy. After installation, check the notes and attachments in each workspace. Restoring a backup replaces the active workspace.
+The [upgrade from the 1.6.0 beta](README.md#upgrading-from-the-v160-beta) requires a manual install because the beta predates the in-app updater. Before upgrading, choose **Settings > Data Location > Export Workspace** in each workspace and keep a separate copy. After installation, check the notes and attachments in each workspace. Restoring a backup replaces the active workspace.
 
 ### Desktop updates
 
