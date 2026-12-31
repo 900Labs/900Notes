@@ -123,8 +123,27 @@ def window(executable):
 def close_window(executable, pid):
     require(pid.isdecimal() and window(executable) == pid, "Expected the same app window")
     if WINDOWS:
-        powershell(f"$p=Get-Process -Id {pid}; if (!$p.CloseMainWindow() -or "
-                   "!$p.WaitForExit(20000) -or $p.ExitCode -ne 0) { throw 'Close failed' }", executable)
+        # NSIS launched the new process. Hold its handle before requesting a
+        # normal close so the exit code remains available after the window goes away.
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        access = 0x00100000 | 0x1000  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        handle = wintypes.HANDLE(kernel.OpenProcess(access, False, int(pid)))
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            powershell(f"$p=Get-Process -Id {pid}; if ($p.Path -ne $env:TEST_EXE -or "
+                       "!$p.CloseMainWindow()) { throw 'Could not request normal close' }", executable)
+            require(kernel.WaitForSingleObject(handle, 30000) == 0, "Timed out waiting for Windows exit")
+            code = wintypes.DWORD()
+            if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            print(f"Windows PID {pid} exited with code {code.value}")
+            require(code.value == 0, "Unexpected exit code after normal close")
+        finally:
+            kernel.CloseHandle(handle)
     else:
         subprocess.run(["wmctrl", "-c", "900Notes"], check=True)
         wait_for("AppImage exit", lambda: not Path(f"/proc/{pid}/exe").exists(), 30)
@@ -187,6 +206,7 @@ def rehearse(server, work, client, expected, version):
     request_update(db, "valid")
     wait_for("signed download", lambda: marker(db) and server.downloads == 2)
     first.wait(timeout=120)
+
     def relaunched():
         running = window(executable)
         if running and running != pid and executable.exists() and digest(executable) == expected:
@@ -217,6 +237,7 @@ def rehearse(server, work, client, expected, version):
             second = subprocess.Popen([executable], env=env)
             new_pid = wait_for("second launch", lambda: window(executable))
         time.sleep(4)
+        fixture("check", db, snapshot)
         close_window(executable, new_pid)
         if launch:
             second.wait(timeout=30)
