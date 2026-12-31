@@ -253,7 +253,7 @@ At 2 weeks per sprint, the full post-MVP roadmap is approximately **40 weeks** (
 
 ## Desktop release reliability
 
-Feature work is frozen for the unpublished [v1.7.1 candidate](SPRINT_REVIEW_LOG.md#v171-candidate). Limit changes to release preparation, verification and fixes for release blockers.
+[v1.7.1](https://github.com/900Labs/900Notes/releases/tag/v1.7.1) was published on 2026-12-31. The [candidate record](SPRINT_REVIEW_LOG.md#v171-candidate) describes the release preparation.
 
 The [upgrade rehearsal](SPRINT_REVIEW_LOG.md#desktop-upgrade-rehearsal) covers existing workspaces and signed updates separately from fresh installs.
 
