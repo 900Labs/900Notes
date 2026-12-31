@@ -15,6 +15,10 @@ on:
         description: Rehearse signed NSIS and AppImage updates with disposable keys
         type: boolean
         default: false
+      verify_recovery:
+        description: Test backup and interrupted recovery after building the normal previews
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -31,6 +35,11 @@ jobs:
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
     steps:
+      - name: Require preview builds for recovery
+        if: ${{ inputs.verify_recovery && (inputs.windows_upgrade_only || inputs.signed_update_only) }}
+        run: |
+          echo "::error::Disable the update-only options to run recovery with preview builds."
+          exit 1
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -97,6 +106,13 @@ jobs:
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/dmg/SHA256SUMS
 
+      - name: Verify backups and interrupted recovery
+        if: ${{ inputs.verify_recovery }}
+        timeout-minutes: 15
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 -u scripts/test-desktop-recovery.py
+
   windows-linux-bundles:
     if: ${{ !inputs.windows_upgrade_only && !inputs.signed_update_only }}
     needs: preflight
@@ -139,6 +155,21 @@ jobs:
           name: 900notes-${{ runner.os }}-unsigned
           if-no-files-found: error
           path: src-tauri/target/release/bundle/**
+
+      - name: Verify backups and interrupted recovery
+        if: ${{ inputs.verify_recovery }}
+        timeout-minutes: 15
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get install -y xvfb xauth dbus-x11
+            xvfb-run -a dbus-run-session -- python3 -u scripts/test-desktop-recovery.py
+          else
+            python -u scripts/test-desktop-recovery.py
+          fi
 
   windows-upgrade:
     if: ${{ inputs.windows_upgrade_only }}

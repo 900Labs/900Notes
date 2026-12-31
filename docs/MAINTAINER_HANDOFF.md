@@ -1,8 +1,8 @@
-# Maintainer Handoff for 1.6.0
+# Maintainer Handoff for 1.7.1
 
 ## Release intent
 
-Version 1.6.0 is the first public-readiness release. It concentrates on keeping notes attached to the correct page, preserving data through crashes and workspace changes, providing a complete backup, and making repository claims match the visible product.
+Feature work is frozen for the unpublished 1.7.1 candidate. The public v1.6.0 beta requires a manual installer upgrade. Ask users to export a backup of each workspace first. Keep the existing v1.7.0 tag in place. Its source still declares 1.6.0.
 
 ## Review priorities
 
@@ -20,6 +20,8 @@ Review these paths with particular care:
 
 ```bash
 npm ci
+npm run check:version -- --tag v1.7.1
+npm run check:release
 npm audit --audit-level=moderate
 npm run check:i18n
 npm test
@@ -42,11 +44,10 @@ The broader local gate also runs the Rust dependency audit:
 ## Release procedure
 
 1. Complete the manual checks in `docs/AUDIT_REPORT.md` on a disposable workspace.
-2. Run the release gate on macOS, Windows, and Linux.
-3. Configure platform signing and macOS notarization in repository secrets. Do not place credentials in the repository. See [docs/CODE_SIGNING.md](CODE_SIGNING.md) for the required secrets and the signed release workflow.
-4. Build release artifacts from the exact 1.6.0 commit.
-5. Record SHA-256 checksums and installation results.
-6. Create the annotated `v1.6.0` tag only after the reviewed commit and checks are final.
-7. Publish the changelog with the artifacts and checksums.
+2. Pin [Release Gate](QUALITY_GATE.md) to the reviewed candidate commit. Run the signed NSIS and AppImage rehearsal first, then the backup and recovery preview and the v1.6.0 Windows installer rehearsal.
+3. Record checksums and installation results for macOS, Windows and Linux. Repeat the rehearsals if the packaged source changes.
+4. Review the [signing configuration](CODE_SIGNING.md) with the release reviewer. Disposable updater signatures give no assurance about Windows publisher identity or Apple notarization.
+5. After release approval, create the annotated `v1.7.1` tag on the final reviewed commit. Pushing it starts the protected release workflow, which can publish automatically after the draft assets pass validation.
+6. Confirm the published changelog, platform packages, updater manifest and checksums.
 
 Do not reuse or move an older release tag.

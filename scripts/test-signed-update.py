@@ -38,6 +38,20 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def expected_digest(package, work):
+    if not WINDOWS:
+        return digest(package)
+    # Tauri stamps the bundle type into the packaged binary. Compare the
+    # installed app with NSIS's payload, not the pre-packaging Cargo output.
+    unpacked = work / "unpacked"
+    subprocess.run(["7z", "x", "-y", "-o" + str(unpacked), package], check=True)
+    binaries = list(unpacked.rglob("notes.exe"))
+    require(len(binaries) == 1, "Expected exactly one notes.exe in the NSIS installer")
+    expected = digest(binaries[0])
+    print("NSIS payload SHA-256", expected, "Cargo SHA-256", digest(RELEASE / "notes.exe"))
+    return expected
+
+
 def build(cli, work, version, **config):
     overlay = work / "overlay.json"
     overlay.write_text(json.dumps({"version": version, "bundle": {"createUpdaterArtifacts": False},
@@ -178,7 +192,14 @@ def rehearse(server, work, client, expected, version):
         if running and running != pid and executable.exists() and digest(executable) == expected:
             return running
 
-    new_pid = wait_for("automatic relaunch with the signed candidate", relaunched)
+    try:
+        new_pid = wait_for("automatic relaunch with the signed candidate", relaunched)
+    except TimeoutError:
+        print("Expected SHA-256", expected, "found", digest(executable) if executable.exists() else "missing")
+        if WINDOWS:
+            print(powershell("Get-Process -Name notes -ErrorAction SilentlyContinue | "
+                             "Select-Object Id,Path,MainWindowTitle | Out-String; exit 0", executable))
+        raise
     require(server.checks >= 4 and server.downloads == 2, "Unexpected update traffic")
     if WINDOWS:
         actual = powershell("(Get-Item -LiteralPath $env:TEST_EXE).VersionInfo.ProductVersion", executable)
@@ -211,11 +232,12 @@ def main():
     temp = Path(os.environ["RUNNER_TEMP"])
     cli = ["node", temp / "cli/node_modules/@tauri-apps/cli/tauri.js"]
     version = json.loads(Path("package.json").read_text())["version"]
-    with tempfile.TemporaryDirectory(dir=temp) as folder, ThreadingHTTPServer(("127.0.0.1", 0), Feed) as server:
+    with tempfile.TemporaryDirectory(dir=temp, ignore_cleanup_errors=True) as folder, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Feed) as server:
         work = Path(folder)
         url = f"http://127.0.0.1:{server.server_port}"
         server.package = build(cli, work, version)
-        expected = digest(RELEASE / "notes.exe" if WINDOWS else server.package)
+        expected = expected_digest(server.package, work)
         pubkey, signature = sign(cli, work, server.package)
         server.checks = server.downloads = 0
         server.manifest = {"version": version, "notes": "Disposable staging update",
@@ -231,7 +253,10 @@ def main():
         finally:
             entry.write_bytes(original)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        rehearse(server, work, client, expected, version)
+        try:
+            rehearse(server, work, client, expected, version)
+        finally:
+            server.shutdown()
 
 
 if __name__ == "__main__":

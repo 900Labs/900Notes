@@ -19,11 +19,23 @@ The same release package lane is available as the manual **Release Gate** GitHub
 
 Run `npm run check:release` to test tag/version agreement, platform asset names and signatures, checksum generation, and the draft upload verification gate with local fixtures.
 
+## Signed update rehearsal
+
+Select the candidate branch in **Actions > Release Gate > Run workflow** and pin the optional ref to its commit. Enable only **Rehearse signed NSIS and AppImage updates with disposable keys**. Each hosted x64 runner builds the candidate first, then builds a temporary updater client labeled 1.6.1 from the same source. The public v1.6.0 beta has no updater.
+
+The client calls the desktop update functions using a local feed and a temporary public key. It must reject a modified download without changing the app or its workspace, then install the signed candidate and relaunch automatically. The runner compares the installed bytes, opens the app again and checks the workspace and attachments. This exercises the updater calls directly. Windows Authenticode, the Settings controls and the public feed require separate checks.
+
+## Backup and recovery rehearsal
+
+After both update checks pass, run the same ref with only **Test backup and interrupted recovery after building the normal previews** enabled. Each desktop job uploads its normal preview first. It then builds a separate test executable that calls the native app commands through an automated frontend. No test executable or workspace is uploaded.
+
+The runner saves and reads JSON and encrypted backups on disk, checks that failed imports preserve existing data, and verifies both successful restores. It closes the encrypted workspace, reopens it, writes another note and stops that process abruptly. Recovery must require confirmation, preserve the interrupted edit in a separate folder and reopen the saved snapshot with both attachments intact. Pilot checks still need the real file dialogs and a visual review of the recovery prompt.
+
 ## Windows upgrade rehearsal
 
 In **Actions → Release Gate → Run workflow**, select the branch containing the candidate and enable **Test in-place NSIS and MSI upgrades from the published v1.6.0 beta**. Leave the optional ref empty to test that branch. This mode skips the usual preview builds and uses separate disposable Windows x64 runners for the two installer formats.
 
-Each runner checks the published installer against its pinned SHA-256, installs v1.6.0, and lets the app create its database. The test adds two synthetic notes and two attachments, reopens the old app, and upgrades in place to an unsigned build labeled 1.6.1 for the test. It checks the installed version, note hierarchy, metadata, file hashes, active workspace and SQLite integrity after installation and after each of two launches. The workflow publishes no release and uses no signing credentials.
+Each runner checks the published installer against its pinned SHA-256, installs v1.6.0, and lets the app create its database. The test adds two synthetic notes and two attachments, reopens the old app, and upgrades in place to the candidate version in `package.json`. It checks the installed version, note hierarchy, metadata, file hashes, active workspace and SQLite integrity after installation and after each of two launches. The workflow publishes no release and uses no signing credentials.
 
 ## Checks
 

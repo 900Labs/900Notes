@@ -1,6 +1,6 @@
 # Code Signing
 
-The [Release workflow](../.github/workflows/release.yml) prepares Tauri-signed updater assets. macOS builds use ad-hoc signing, and Windows installers use Authenticode when a certificate is present. The [manual Release Gate](../.github/workflows/release-gate.yml) builds unsigned preview packages without updater credentials.
+The [Release workflow](../.github/workflows/release.yml) prepares Tauri-signed updater assets. macOS builds use ad-hoc signing, and Windows installers use Authenticode when a certificate is present. The [manual Release Gate](../.github/workflows/release-gate.yml) builds unsigned preview packages without production credentials. Its optional [signed update rehearsal](QUALITY_GATE.md#signed-update-rehearsal) uses a new disposable key on each runner.
 
 Prerequisites to activate each path:
 
